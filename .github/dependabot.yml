@@ -6,6 +6,10 @@ updates:
     directory: '/'
     schedule:
       interval: 'monthly'
+    # Version updates wait a week after a release, so a compromised publish is
+    # usually caught upstream before it reaches a PR. Security updates skip it.
+    cooldown:
+      default-days: 7
     labels:
       - 'dependencies'
     # Routine minor/patch churn arrives as two PRs instead of a dozen.
@@ -52,10 +56,11 @@ updates:
           - 'minor'
           - 'patch'
     ignore:
-      # Blocked upstream: typescript-eslint v8 peers typescript
-      # ">=4.8.4 <6.1.0". TypeScript 7 is also the native Go port, so it is a
-      # migration to schedule rather than a bump to take. Drop this entry once
-      # typescript-eslint v9 supports the 7.x line.
+      # Holds TypeScript on 5.x. TypeScript 7 is blocked upstream:
+      # typescript-eslint (8.74.0, latest) peers typescript ">=4.8.4 <6.1.0",
+      # and 7 is the native Go port, a migration rather than a bump. 6.0 would
+      # install, but it deprecates compiler options ahead of 7, so it is held
+      # too and taken deliberately. Revisit when typescript-eslint supports 7.x.
       - dependency-name: 'typescript'
         update-types:
           - 'version-update:semver-major'
@@ -63,7 +68,7 @@ updates:
       # declares engines >=24.0.0 — matching robosystems-core and
       # robosystems-typescript-client, the other two published libraries — and
       # as a library it has to keep compiling for the oldest Node it claims to
-      # support. Newer types would let code referencing Node 24+ APIs typecheck
+      # support. Newer types would let code referencing Node 26+ APIs typecheck
       # clean here and still break a consumer on Node 24. Move this with the
       # floor.
       - dependency-name: '@types/node'
@@ -88,6 +93,8 @@ updates:
     directory: '/'
     schedule:
       interval: 'monthly'
+    cooldown:
+      default-days: 7
     labels:
       - 'dependencies'
     groups:
