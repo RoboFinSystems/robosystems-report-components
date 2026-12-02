@@ -253,6 +253,13 @@ function presentationTree(model: NormalizedReport, structureId: string): Present
 }
 
 /** The structure supplying a block's networks (by id, else by block type). */
+/** A section's display title: its structure's name, else the block's label or type. */
+function sectionTitle(ib: InformationBlock, structure: StructureInfo | null): string {
+  return ib.structureId
+    ? (structure?.structureName ?? ib.label ?? BLOCK_TITLES[ib.blockType] ?? ib.blockType)
+    : (BLOCK_TITLES[ib.blockType] ?? ib.label ?? ib.blockType)
+}
+
 function structureForBlock(model: NormalizedReport, ib: InformationBlock): StructureInfo | null {
   if (ib.structureId) {
     const byId = model.structures.find((s) => s.id === ib.structureId)
@@ -553,22 +560,39 @@ function memberCombos(
     return { axis, members }
   })
 
-  // Cartesian product across axes → ordered combos.
-  let combos: MemberCombo[] = [{ sig: '', members: [], labels: [] }]
-  for (const { axis, members } of perAxis) {
-    const next: MemberCombo[] = []
-    for (const combo of combos) {
-      for (const { key, qual } of members) {
-        next.push({
-          sig: combo.sig ? `${combo.sig}|${axis}=${key}` : `${axis}=${key}`,
-          members: [...combo.members, ...(qual ? [qual] : [])],
-          labels: [...combo.labels, qual ? qual.memberLabel : 'Total'],
-        })
-      }
-    }
-    combos = next
+  // The combos the facts occupy, in the order of the cartesian product across
+  // axes. Only an occupied combo can carry a row or a column, and the full product
+  // can run to tens of millions (a holdings table with six axes, one of them a
+  // member per investment) where the facts occupy a few thousand.
+  const indexOf = perAxis.map(({ members }) => new Map(members.map((m, i) => [m.key, i])))
+  const seen = new Set<string>()
+  const occupied: number[][] = []
+  for (const f of facts) {
+    const tuple = perAxis.map(({ axis }, a) => {
+      const d = (f.dimensions ?? []).find((x) => x.axis === axis)
+      return indexOf[a].get(d ? (d.member ?? d.typedValue ?? DOMAIN) : DOMAIN) ?? -1
+    })
+    if (tuple.includes(-1)) continue
+    const id = tuple.join(',')
+    if (seen.has(id)) continue
+    seen.add(id)
+    occupied.push(tuple)
   }
-  return combos
+  occupied.sort((x, y) => {
+    for (let a = 0; a < x.length; a++) if (x[a] !== y[a]) return x[a] - y[a]
+    return 0
+  })
+  return occupied.map((tuple) => {
+    const combo: MemberCombo = { sig: '', members: [], labels: [] }
+    tuple.forEach((i, a) => {
+      const { axis, members } = perAxis[a]
+      const { key, qual } = members[i]
+      combo.sig = combo.sig ? `${combo.sig}|${axis}=${key}` : `${axis}=${key}`
+      if (qual) combo.members.push(qual)
+      combo.labels.push(qual ? qual.memberLabel : 'Total')
+    })
+    return combo
+  })
 }
 
 /** Run-length-encode leaf-column segment tuples into spanning header levels. */
@@ -817,6 +841,10 @@ export function buildPivot(
   const slicerSpecificity = (f: Fact): number =>
     (f.dimensions ?? []).filter((d) => !shownAxes.has(d.axis)).length
   const factIndex = new Map<string, Fact>()
+  // The row signatures each concept has any fact at, so a row combo with none is
+  // ruled out without probing every column (a schedule of investments carries
+  // one combo per holding: thousands of combos times every concept).
+  const rowSigsByElement = new Map<string, Set<string>>()
   for (const f of [...tableFacts].sort((a, b) => slicerSpecificity(a) - slicerSpecificity(b))) {
     const byAxis = memberByAxis(f)
     const period = model.periods[f.period]
@@ -824,6 +852,9 @@ export function buildPivot(
     const rowSig = coordinate(byAxis, rowDimAxes)
     const colSig = coordinate(byAxis, colDimAxes)
     factIndex.set(`${f.element}␟${rowSig}␟${key}␟${colSig}`, f)
+    let sigs = rowSigsByElement.get(f.element)
+    if (!sigs) rowSigsByElement.set(f.element, (sigs = new Set()))
+    sigs.add(rowSig)
   }
 
   const factfulConcepts = new Set(tableFacts.map((f) => f.element))
@@ -838,13 +869,24 @@ export function buildPivot(
     return start ? [isoDayBefore(start), start] : []
   }
 
+  // Each column's signature, computed once rather than on every cell probe.
+  const colSigs = new Map<PivotColumn, string>()
+  const colSigOf = (col: PivotColumn): string => {
+    let sig = colSigs.get(col)
+    if (sig === undefined) {
+      sig = coordinate(new Map(col.members.map((m) => [m.axis, m])), colDimAxes)
+      colSigs.set(col, sig)
+    }
+    return sig
+  }
+
   const lookupFact = (
     element: string,
     rowSig: string,
     col: PivotColumn,
     binding: 'start' | 'end' | null
   ): Fact | undefined => {
-    const colSig = coordinate(new Map(col.members.map((m) => [m.axis, m])), colDimAxes)
+    const colSig = colSigOf(col)
     for (const end of periodKeysFor(col, binding)) {
       const fact = factIndex.get(`${element}␟${rowSig}␟${end}␟${colSig}`)
       if (fact) return fact
@@ -863,7 +905,9 @@ export function buildPivot(
       // A start/end row with no bindable fact anywhere must not render at all.
       return binding === null || occupied(rowCombos[0]) ? rowCombos : []
     }
-    return rowCombos.filter(occupied)
+    const sigs = rowSigsByElement.get(element)
+    if (!sigs) return []
+    return rowCombos.filter((combo) => sigs.has(combo.sig) && occupied(combo))
   }
 
   const cellsFor = (
@@ -953,9 +997,7 @@ export function buildPivot(
   // arcs — beginning balance at the top of the network, ending balance at the
   // bottom — and each emits its own row; every other repeat of an element is a
   // genuine duplicate and drops.
-  const title = ib.structureId
-    ? (structure?.structureName ?? ib.label ?? BLOCK_TITLES[ib.blockType] ?? ib.blockType)
-    : (BLOCK_TITLES[ib.blockType] ?? ib.label ?? ib.blockType)
+  const title = sectionTitle(ib, structure)
 
   const seenInTree = new Set<string>()
   const walkedConcepts = new Set<string>()
@@ -1021,16 +1063,37 @@ export function buildPivot(
   }
 }
 
-/** Section metadata (id + display title, full definition, kind) in canonical order. */
+/**
+ * Section metadata (id + display title, full definition, kind) in canonical
+ * order. Read from the structures: the same title, definition and kind
+ * `buildPivot` reports, without projecting a single section.
+ */
 export function reportSections(
   model: NormalizedReport
 ): Array<{ id: string; title: string; definition: string | null; kind: SectionKind | null }> {
-  return buildPivots(model).map((p) => ({
-    id: p.ib.id,
-    title: p.title,
-    definition: p.definition,
-    kind: p.kind,
-  }))
+  return orderedBlocks(model).map((ib) => {
+    const structure = structureForBlock(model, ib)
+    return {
+      id: ib.id,
+      title: sectionTitle(ib, structure),
+      definition: structure?.definition ?? null,
+      kind: structure?.kind ?? null,
+    }
+  })
+}
+
+/** A report's information blocks in canonical order: structure order, then block type. */
+function orderedBlocks(model: NormalizedReport): InformationBlock[] {
+  const order = (ib: InformationBlock): number => {
+    if (ib.structureId) {
+      const s = model.structures.find((x) => x.id === ib.structureId)
+      if (s?.order !== undefined) return s.order
+    }
+    return BLOCK_ORDER[ib.blockType] ?? 99
+  }
+  return [...model.informationBlocks].sort(
+    (a, b) => order(a) - order(b) || a.blockType.localeCompare(b.blockType)
+  )
 }
 
 /**
@@ -1042,18 +1105,9 @@ export function buildPivots(
   model: NormalizedReport,
   configFor?: (ib: InformationBlock, defaultConfig: PivotConfig) => PivotConfig
 ): PivotTable[] {
-  const order = (ib: InformationBlock): number => {
-    if (ib.structureId) {
-      const s = model.structures.find((x) => x.id === ib.structureId)
-      if (s?.order !== undefined) return s.order
-    }
-    return BLOCK_ORDER[ib.blockType] ?? 99
-  }
-  return [...model.informationBlocks]
-    .sort((a, b) => order(a) - order(b) || a.blockType.localeCompare(b.blockType))
-    .map((ib) =>
-      configFor
-        ? buildPivot(model, ib, configFor(ib, defaultPivotConfig(model, ib)))
-        : buildPivot(model, ib)
-    )
+  return orderedBlocks(model).map((ib) =>
+    configFor
+      ? buildPivot(model, ib, configFor(ib, defaultPivotConfig(model, ib)))
+      : buildPivot(model, ib)
+  )
 }
