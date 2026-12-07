@@ -369,15 +369,20 @@ export function defaultPivotConfig(model: NormalizedReport, ib: InformationBlock
 }
 
 /** Fewest members an axis must carry before its section reads as a list. */
-const LIST_MIN_MEMBERS = 30
+const LIST_MIN_MEMBERS = 10
 
 /**
  * The axis that makes a section a list, or null when it is an ordinary table:
  * the axis with the most members, when it has at least `LIST_MIN_MEMBERS` of
- * them and at least twice as many as the measures reported against it. A
- * Schedule of Investments (a member per holding, nine measures) qualifies; a
- * segment note (six segments, forty line items) and a statement of equity
- * (eight components, twenty line items) do not.
+ * them, at least two measures are reported against it, and it has at least
+ * twice as many members as measures. A Schedule of Investments (a member per
+ * holding, nine measures), a table of notes outstanding (twenty notes; their
+ * principal, carrying value and rate) and a table of dividends declared
+ * qualify. A segment note (six segments, forty line items) and a statement of
+ * equity (eight components, twenty line items) do not. Nor does a breakdown of
+ * one measure, however many members it has: with its members down the rows and
+ * its periods across, the statement arrangement is already that list, and it
+ * keeps the comparative a list's single date would drop.
  */
 function listAxisOf(facts: Fact[], scope: PresentationScope): string | null {
   const members = new Map<string, Set<string>>()
@@ -400,7 +405,7 @@ function listAxisOf(facts: Fact[], scope: PresentationScope): string | null {
   if (best === null) return null
   const count = members.get(best)?.size ?? 0
   const measured = measures.get(best)?.size ?? 0
-  return count >= LIST_MIN_MEMBERS && count >= 2 * measured ? best : null
+  return count >= LIST_MIN_MEMBERS && measured >= 2 && count >= 2 * measured ? best : null
 }
 
 /** True when `config` is the list arrangement: concepts across, one date. */
@@ -1274,20 +1279,46 @@ function buildListPivot(
     byDate.set(period.end, held)
   }
   const dates = [...byDate.keys()].sort().reverse()
-  const date = config.period && byDate.has(config.period) ? config.period : (dates[0] ?? null)
-  const periods = dates.map((d) => periodForDate(byDate.get(d) ?? []))
+  // A schedule is a list as of a date: most of its items are reported at each
+  // balance date. A table of dividends declared is a list with no date of its
+  // own — every item carries its own — so dicing it to one date would show one
+  // item. When no date holds a third of the items, each shows its latest period.
+  const itemsAt = new Map<string, Set<string>>()
+  const allItems = new Set<string>()
+  for (const f of tableFacts) {
+    const item = (f.dimensions ?? []).find((d) => d.axis === listAxis)
+    const end = model.periods[f.period]?.end
+    if (!item || !end) continue
+    allItems.add(memberKey(item))
+    let at = itemsAt.get(end)
+    if (!at) itemsAt.set(end, (at = new Set()))
+    at.add(memberKey(item))
+  }
+  const fullest = Math.max(0, ...[...itemsAt.values()].map((at) => at.size))
+  const asOf = fullest * 3 >= allItems.size
+  const date = !asOf
+    ? null
+    : config.period && byDate.has(config.period)
+      ? config.period
+      : (dates[0] ?? null)
+  const periods = asOf ? dates.map((d) => periodForDate(byDate.get(d) ?? [])) : []
   const period = date ? periodForDate(byDate.get(date) ?? []) : null
 
-  // The date's facts. Where a concept reports one coordinate over two periods
-  // ending on it, one period is shown: the instant, else the longest span.
-  const ending = tableFacts.filter((f) => model.periods[f.period]?.end === date)
+  // The facts shown. As of a date: those ending on it, and where a concept
+  // reports one coordinate over two periods ending on it, the instant, else
+  // the longest span. With no date: each coordinate's most recent period.
+  const ending = asOf
+    ? tableFacts.filter((f) => model.periods[f.period]?.end === date)
+    : tableFacts.filter((f) => model.periods[f.period] !== undefined)
   const keyOf = (f: Fact): string => `${f.element}␟${coordinate(memberByAxis(f), rowAxes)}`
+  const later = (a: PeriodInfo, b: PeriodInfo): PeriodInfo =>
+    a.end === b.end ? periodForDate([a, b]) : a.end > b.end ? a : b
   const shownPeriod = new Map<string, PeriodInfo>()
   for (const f of ending) {
     const key = keyOf(f)
     const held = shownPeriod.get(key)
     const mine = model.periods[f.period]
-    shownPeriod.set(key, held ? periodForDate([held, mine]) : mine)
+    shownPeriod.set(key, held ? later(held, mine) : mine)
   }
   const dated = ending.filter((f) => shownPeriod.get(keyOf(f)) === model.periods[f.period])
   const index = new CellIndex(dated)

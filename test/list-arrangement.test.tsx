@@ -277,6 +277,93 @@ describe('the list arrangement', () => {
   })
 })
 
+describe('which sections open as a list', () => {
+  const only = (keep: (f: Fact) => boolean): NormalizedReport => {
+    const report = schedule()
+    report.facts = report.facts.filter(keep)
+    return report
+  }
+  const index = (f: Fact): number =>
+    Number((f.dimensions ?? []).find((d) => d.axis === HOLDING)?.typedValue?.slice(9, 11) ?? -1)
+  const arrangement = (report: NormalizedReport): string =>
+    defaultPivotConfig(report, report.informationBlocks[0]).columns[0]
+
+  it('takes a dozen items with a few measures each', () => {
+    // A table of notes outstanding is this size: no reader wants each note
+    // repeated under principal, then carrying value, then rate.
+    expect(arrangement(only((f) => index(f) < 12))).toBe('concept')
+  })
+
+  it('leaves fewer than ten items as a statement', () => {
+    expect(arrangement(only((f) => index(f) < 9))).toBe('period')
+  })
+
+  it('leaves a breakdown of one measure as a statement, however long', () => {
+    // Members down the rows and periods across is already the list, and keeps
+    // the prior date beside the current one.
+    const one = only((f) => f.element === FV)
+    expect(arrangement(one)).toBe('period')
+    expect(buildPivot(one, one.informationBlocks[0]).list).toBeUndefined()
+  })
+})
+
+describe('a list whose items carry their own dates', () => {
+  // Dividends declared: each is reported once, in the period it was declared.
+  const DIVIDEND = 'us-gaap:DividendsAxis'
+  const DECLARED = 'us-gaap:DividendsPayableDateDeclaredDayMonthAndYear'
+  const PER_SHARE = 'us-gaap:DividendsPayableAmountPerShare'
+
+  function dividends(): NormalizedReport {
+    const report = schedule()
+    report.elements[DIVIDEND] = el(DIVIDEND, { abstract: true })
+    report.elements[DECLARED] = el(DECLARED, { label: 'Date Declared' })
+    report.elements[PER_SHARE] = el(PER_SHARE, { label: 'Per Share', numericKind: 'perShare' })
+    report.presAssociations = [
+      { parent: ABS, child: DIVIDEND, order: 0, role: null, structure: 'soi' },
+      { parent: ABS, child: DECLARED, order: 1, role: null, structure: 'soi' },
+      { parent: ABS, child: PER_SHARE, order: 2, role: null, structure: 'soi' },
+    ]
+    report.facts = []
+    for (let i = 0; i < 12; i++) {
+      const month = String(i + 1).padStart(2, '0')
+      const id = `m${month}`
+      report.periods[id] = instant(id, `2026-${month}-15`)
+      const dims: DimensionQualifier[] = [
+        {
+          axis: DIVIDEND,
+          member: `acme:Dividend${month}Member`,
+          axisLabel: 'Dividends',
+          memberLabel: `Dividend ${month}`,
+          explicit: true,
+        },
+      ]
+      const base = { period: id, entity: 'e', factSet: 'fs', decimals: null, dimensions: dims }
+      report.facts.push(
+        {
+          ...base,
+          id: `d${i}`,
+          element: DECLARED,
+          unit: null,
+          value: null,
+          textValue: `2026-${month}-15`,
+        },
+        { ...base, id: `p${i}`, element: PER_SHARE, unit: 'u:usd', value: 0.42 }
+      )
+    }
+    return report
+  }
+
+  it('shows every item with its own period, and offers no date to pick', () => {
+    const report = dividends()
+    const table = buildPivot(report, report.informationBlocks[0])
+    expect(table.list).toMatchObject({ active: true, periods: [], period: null })
+    const items = table.rows.filter((r) => !r.header && !r.isSubtotal)
+    expect(items).toHaveLength(12)
+    expect(items[0].cells.map((c) => c.value ?? c.textValue)).toEqual(['2026-01-15', 0.42])
+    expect(items[11].cells.map((c) => c.value ?? c.textValue)).toEqual(['2026-12-15', 0.42])
+  })
+})
+
 describe('a figure reported in two units', () => {
   const report = schedule()
   const ib = report.informationBlocks[0]
