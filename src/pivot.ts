@@ -357,9 +357,9 @@ export function defaultPivotConfig(model: NormalizedReport, ib: InformationBlock
     showAbstracts: true,
     dropSparsePeriods: true,
   }
-  // A schedule — one member per holding, a handful of measures of each — is a
+  // A schedule — one member per holding, a handful of concepts reported of each — is a
   // list, not a statement: nested under concepts it repeats every holding once
-  // per measure, and across columns it runs to thousands of them.
+  // per concept, and across columns it runs to thousands of them.
   const listAxis = listAxisOf(facts, scope)
   if (!listAxis) return statement
   // The other axes group the list, the one with fewest members outermost.
@@ -374,27 +374,27 @@ const LIST_MIN_MEMBERS = 10
 /**
  * The axis that makes a section a list, or null when it is an ordinary table:
  * the axis with the most members, when it has at least `LIST_MIN_MEMBERS` of
- * them, at least two measures are reported against it, and it has at least
- * twice as many members as measures. A Schedule of Investments (a member per
- * holding, nine measures), a table of notes outstanding (twenty notes; their
+ * them, at least two concepts are reported against it, and it has at least
+ * twice as many members as concepts. A Schedule of Investments (a member per
+ * holding, nine concepts), a table of notes outstanding (twenty notes; their
  * principal, carrying value and rate) and a table of dividends declared
  * qualify. A segment note (six segments, forty line items) and a statement of
  * equity (eight components, twenty line items) do not. Nor does a breakdown of
- * one measure, however many members it has: with its members down the rows and
+ * one concept, however many members it has: with its members down the rows and
  * its periods across, the statement arrangement is already that list, and it
  * keeps the comparative a list's single date would drop.
  */
 function listAxisOf(facts: Fact[], scope: PresentationScope): string | null {
   const members = new Map<string, Set<string>>()
-  const measures = new Map<string, Set<string>>()
+  const concepts = new Map<string, Set<string>>()
   for (const f of facts) {
     for (const d of f.dimensions ?? []) {
       if (!dimensionInScope(scope, d)) continue
       let m = members.get(d.axis)
       if (!m) members.set(d.axis, (m = new Set()))
       m.add(d.member ?? d.typedValue ?? DOMAIN)
-      let c = measures.get(d.axis)
-      if (!c) measures.set(d.axis, (c = new Set()))
+      let c = concepts.get(d.axis)
+      if (!c) concepts.set(d.axis, (c = new Set()))
       c.add(f.element)
     }
   }
@@ -404,8 +404,8 @@ function listAxisOf(facts: Fact[], scope: PresentationScope): string | null {
   }
   if (best === null) return null
   const count = members.get(best)?.size ?? 0
-  const measured = measures.get(best)?.size ?? 0
-  return count >= LIST_MIN_MEMBERS && measured >= 2 && count >= 2 * measured ? best : null
+  const reported = concepts.get(best)?.size ?? 0
+  return count >= LIST_MIN_MEMBERS && reported >= 2 && count >= 2 * reported ? best : null
 }
 
 /** True when `config` is the list arrangement: concepts across, one date. */
@@ -1222,12 +1222,12 @@ function periodForDate(periods: PeriodInfo[]): PeriodInfo {
  * Pivot one section as a list: a row per member of its list axis, a column per
  * concept, one date. The arrangement a Schedule of Investments is filed in —
  * each holding on a line with its rate, principal, cost and fair value — where
- * the statement arrangement would repeat every holding under every measure.
+ * the statement arrangement would repeat every holding under every concept.
  *
  * Rows follow the section's other axes as groups (an industry heading over its
  * holdings, then that industry's total when the filer reports one), then the
  * totals reported with no member of the list axis, and the grand total last.
- * A measure dated by a span (an acquisition date tagged over the period) shows
+ * A concept dated by a span (an acquisition date tagged over the period) shows
  * beside the balances at the span's end.
  */
 function buildListPivot(

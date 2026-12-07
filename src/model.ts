@@ -597,9 +597,9 @@ export interface PivotTable {
   config: PivotConfig
   /**
    * Set when the section can be arranged as a list — it has one axis with a
-   * member per item (a holding, a loan, a lease) and a handful of measures.
+   * member per item (a holding, a loan, a lease) and a handful of concepts.
    * `active` says this table is that arrangement: one row per item, a column
-   * per measure, one date at a time.
+   * per concept, one date at a time.
    */
   list?: PivotList
 }
