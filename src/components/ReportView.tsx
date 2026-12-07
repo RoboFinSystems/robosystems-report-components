@@ -57,9 +57,20 @@ export function ReportView({ report, inspect = true, dimensionAxis = 'rows' }: R
   const [dimAxis, setDimAxis] = useState<'rows' | 'columns'>(dimensionAxis)
   const [selection, setSelection] = useState<Selection | null>(null)
 
+  // A section that reads as a list (a schedule: one member per holding) opens
+  // as one. `unlisted` holds the sections the reader has turned back into a
+  // statement arrangement; `listPeriods` the date each list is showing.
+  const [unlisted, setUnlisted] = useState<ReadonlySet<string>>(() => new Set())
+  const [listPeriods, setListPeriods] = useState<Readonly<Record<string, string>>>({})
+
   const statements = useMemo(
-    () => buildPivots(report, (_ib, cfg) => pivotDimensionsOn(cfg, dimAxis)),
-    [report, dimAxis]
+    () =>
+      buildPivots(report, (ib, cfg) => {
+        const isList = cfg.columns.includes('concept')
+        if (isList && !unlisted.has(ib.id)) return { ...cfg, period: listPeriods[ib.id] ?? null }
+        return pivotDimensionsOn(cfg, dimAxis)
+      }),
+    [report, dimAxis, unlisted, listPeriods]
   )
 
   const selected = selection !== null ? statements[selection.statementIndex] : null
@@ -68,6 +79,19 @@ export function ReportView({ report, inspect = true, dimensionAxis = 'rows' }: R
   const setPlacement = (placement: 'rows' | 'columns'): void => {
     setSelection(null) // row/column keys differ between placements
     setDimAxis(placement)
+  }
+  const setList = (id: string, list: boolean): void => {
+    setSelection(null)
+    setUnlisted((held) => {
+      const next = new Set(held)
+      if (list) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+  const setListPeriod = (id: string, period: string): void => {
+    setSelection(null)
+    setListPeriods((held) => ({ ...held, [id]: period }))
   }
 
   return (
@@ -96,6 +120,8 @@ export function ReportView({ report, inspect = true, dimensionAxis = 'rows' }: R
               units={report.units}
               dimensionPlacement={dimAxis}
               onDimensionPlacementChange={setPlacement}
+              onListChange={(list) => setList(statement.ib.id, list)}
+              onListPeriodChange={(period) => setListPeriod(statement.ib.id, period)}
               selected={
                 selection && selection.statementIndex === statementIndex
                   ? { rowKey: selection.rowKey, columnIndex: selection.columnIndex }

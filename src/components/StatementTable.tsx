@@ -12,8 +12,14 @@
  * it, with sensible RoboSystems defaults baked in as fallbacks.
  */
 import type { CSSProperties } from 'react'
-import { isExternalFactUrl } from '../constants'
-import { currencySymbolFor, formatValue, humanizeDuration, numericKindOf } from '../format'
+import { humanize, isExternalFactUrl } from '../constants'
+import {
+  currencySymbolFor,
+  formatDate,
+  formatValue,
+  humanizeDuration,
+  numericKindOf,
+} from '../format'
 import type { PivotRow, PivotTable, UnitInfo } from '../model'
 import { ExternalTextBlock, InlineTextBlock } from './ExternalTextBlock'
 
@@ -29,6 +35,13 @@ export interface StatementTableProps {
   dimensionPlacement?: 'rows' | 'columns'
   /** Setter for the dimension placement; when provided (and the section is dimensional), a rows/columns toggle renders below the slicers. */
   onDimensionPlacementChange?: (placement: 'rows' | 'columns') => void
+  /**
+   * Called to turn the list arrangement on or off. When provided and the section
+   * can be a list (`table.list`), the toggle offers "As list" beside rows/columns.
+   */
+  onListChange?: (list: boolean) => void
+  /** Called with a period-end date when a list's date picker changes. */
+  onListPeriodChange?: (period: string) => void
 }
 
 const styles: Record<string, CSSProperties> = {
@@ -123,6 +136,27 @@ const styles: Record<string, CSSProperties> = {
   // scrolls horizontally rather than squeezing labels down to vertical text.
   thConcept: { textAlign: 'left', verticalAlign: 'bottom', minWidth: '18rem' },
   thNum: { textAlign: 'right', whiteSpace: 'nowrap' },
+  // A list's columns are headed by concept labels, which run to several words:
+  // let them wrap under a ceiling rather than widen every column to one line.
+  thMeasure: {
+    textAlign: 'right',
+    whiteSpace: 'normal',
+    verticalAlign: 'bottom',
+    maxWidth: '9rem',
+  },
+  alternate: {
+    display: 'block',
+    fontSize: '0.72rem',
+    color: 'var(--rs-muted, #6b7280)',
+  },
+  select: {
+    border: '1px solid var(--rs-border, #e5e7eb)',
+    borderRadius: '7px',
+    padding: '0.2rem 0.5rem',
+    fontSize: '0.78rem',
+    background: 'transparent',
+    color: 'var(--rs-text, #111827)',
+  },
   labelCell: { padding: '0.3rem 0.75rem', whiteSpace: 'normal', minWidth: '18rem' },
   headerRowLabel: {
     padding: '0.4rem 0.75rem',
@@ -155,6 +189,16 @@ function cellSymbol(unit: UnitInfo | undefined): string {
   return unit?.symbol ?? currencySymbolFor(unit?.measure) ?? '$'
 }
 
+/**
+ * An extensible-enumeration value is the IRI of the member it names
+ * (`…/20260930#SterlingOvernightIndexAverageRateSONIAMember`); read it as the
+ * member's name. Anything else is returned unchanged.
+ */
+function enumerationLabel(text: string): string {
+  const m = /^https?:\/\/\S+#([A-Za-z][\w.-]*)$/.exec(text)
+  return m ? humanize(m[1]).replace(/ Member$/, '') : text
+}
+
 export function StatementTable({
   table,
   units,
@@ -162,6 +206,8 @@ export function StatementTable({
   selected = null,
   dimensionPlacement,
   onDimensionPlacementChange,
+  onListChange,
+  onListPeriodChange,
 }: StatementTableProps) {
   const { columns, rows, columnHeaders, scale } = table
   const totalCols = columns.length
@@ -169,6 +215,22 @@ export function StatementTable({
     table.config.rows.some((k) => k.startsWith('dim:')) ||
     table.config.columns.some((k) => k.startsWith('dim:'))
   const showToggle = onDimensionPlacementChange != null && dimensional
+  const list = table.list
+  const isList = list?.active === true
+  const offerList = showToggle && list != null && onListChange != null
+  const arrangements: Array<'list' | 'rows' | 'columns'> = offerList
+    ? ['list', 'rows', 'columns']
+    : ['rows', 'columns']
+  const arrangement = isList ? 'list' : dimensionPlacement
+  const arrange = (next: 'list' | 'rows' | 'columns'): void => {
+    if (next === 'list') return onListChange?.(true)
+    if (isList) onListChange?.(false)
+    onDimensionPlacementChange?.(next)
+  }
+  // A list's rows are the members of one axis; name it over the label column.
+  const listAxisLabel = isList
+    ? (rows.find((r) => r.members.length)?.members[0].axisLabel ?? '')
+    : ''
 
   return (
     <section style={styles.wrap}>
@@ -193,21 +255,41 @@ export function StatementTable({
         <div style={styles.controls}>
           <span style={styles.controlLabel}>Dimensions</span>
           <div style={styles.segmented} role="group" aria-label="Dimension placement">
-            {(['rows', 'columns'] as const).map((placement) => (
+            {arrangements.map((placement) => (
               <button
                 key={placement}
                 type="button"
-                onClick={() => onDimensionPlacementChange?.(placement)}
-                aria-pressed={dimensionPlacement === placement}
+                onClick={() => arrange(placement)}
+                aria-pressed={arrangement === placement}
                 style={{
                   ...styles.segment,
-                  ...(dimensionPlacement === placement ? styles.segmentActive : {}),
+                  ...(arrangement === placement ? styles.segmentActive : {}),
                 }}
               >
-                {placement === 'rows' ? 'As rows' : 'As columns'}
+                {placement === 'list' ? 'As list' : placement === 'rows' ? 'As rows' : 'As columns'}
               </button>
             ))}
           </div>
+          {isList && list.period && list.periods.length > 1 && onListPeriodChange ? (
+            <select
+              aria-label="As of"
+              style={styles.select}
+              value={list.period.end}
+              onChange={(e) => onListPeriodChange(e.target.value)}
+            >
+              {list.periods.map((p) => (
+                <option key={p.end} value={p.end}>
+                  {formatDate(p.end)}
+                </option>
+              ))}
+            </select>
+          ) : isList && list.period ? (
+            <span style={styles.controlLabel}>{formatDate(list.period.end)}</span>
+          ) : null}
+        </div>
+      ) : isList && list.period ? (
+        <div style={styles.controls}>
+          <span style={styles.controlLabel}>{formatDate(list.period.end)}</span>
         </div>
       ) : null}
 
@@ -223,8 +305,10 @@ export function StatementTable({
                     <th
                       rowSpan={columnHeaders.length}
                       style={{ ...styles.th, ...styles.thConcept }}
-                      aria-label="Concept"
-                    />
+                      aria-label={isList ? undefined : 'Concept'}
+                    >
+                      {listAxisLabel}
+                    </th>
                   ) : null}
                   {level.map((h, i) => {
                     const key = `${levelIndex}-${i}-${leaf}`
@@ -233,7 +317,11 @@ export function StatementTable({
                       <th
                         key={key}
                         colSpan={h.span}
-                        style={isLast ? { ...styles.th, ...styles.thNum } : styles.thGroup}
+                        style={
+                          isLast
+                            ? { ...styles.th, ...(isList ? styles.thMeasure : styles.thNum) }
+                            : styles.thGroup
+                        }
                       >
                         {h.label}
                       </th>
@@ -310,7 +398,7 @@ export function StatementTable({
                 }
               }
 
-              const kind = numericKindOf(row.element)
+              const rowKind = numericKindOf(row.element)
               const isGrandTotal = row.isSubtotal && row.depth === 0
               const allZeroOrNull = row.cells.every((c) => c.value === null || c.value === 0)
               const rowStyle: CSSProperties = {
@@ -339,6 +427,9 @@ export function StatementTable({
                     const duration = isText ? humanizeDuration(cell.textValue) : null
                     const isProse = isText && !duration
                     const unit = cell.fact?.unit && units ? units[cell.fact.unit] : undefined
+                    // A list's cell is measured by its column's concept.
+                    const element = columns[i].element
+                    const kind = element ? numericKindOf(element) : rowKind
                     const numStyle: CSSProperties = {
                       ...styles.numCell,
                       fontWeight: row.isSubtotal ? 600 : 400,
@@ -365,7 +456,7 @@ export function StatementTable({
                     // fact tagged +999; the fact itself stays untouched.
                     const shown = row.negated && cell.value !== null ? -cell.value : cell.value
                     const display = isText
-                      ? (duration ?? cell.textValue)
+                      ? (duration ?? enumerationLabel(cell.textValue ?? ''))
                       : cell.fact === null
                         ? ''
                         : shown === 0
@@ -382,6 +473,19 @@ export function StatementTable({
                         onClick={clickable ? () => onCellClick?.(row, i) : undefined}
                       >
                         {display}
+                        {/* The same figure in its other units, as the filing
+                            prints it: 12,892 (GBP 9,704). */}
+                        {(cell.alternates ?? []).map((alt) =>
+                          alt.value === null ? null : (
+                            <span key={alt.id} style={styles.alternate}>
+                              {formatValue(row.negated ? -alt.value : alt.value, {
+                                numericKind: kind,
+                                symbol: cellSymbol(alt.unit && units ? units[alt.unit] : undefined),
+                                scaleFactor: scale.factor,
+                              })}
+                            </span>
+                          )
+                        )}
                       </td>
                     )
                   })}

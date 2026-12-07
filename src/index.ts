@@ -29,6 +29,7 @@ export {
   buildPivot,
   buildPivots,
   defaultPivotConfig,
+  pivotAsList,
   pivotDimensionsOn,
   reportSections,
 } from './pivot'

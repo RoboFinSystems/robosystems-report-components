@@ -481,6 +481,13 @@ export interface PivotConfig {
    * Metadata-safe: unlike the old fact filter, cells still own their own facts.
    */
   dropSparsePeriods?: boolean
+  /**
+   * The period a list arrangement shows, as a period-end date (`2026-09-30`).
+   * Read only when `period` is a slicer — the list arrangement, where concepts
+   * are the columns and one date is shown at a time. Absent means the most
+   * recent date the section reports.
+   */
+  period?: string | null
 }
 
 /** An aspect held fixed for the whole table, rendered as a header bar. */
@@ -502,6 +509,12 @@ export interface PivotColumn {
   members: DimensionQualifier[]
   /** Leaf header label (a date, a member name, …). */
   label: string
+  /**
+   * The concept this column measures, when concept is a column aspect (the
+   * list arrangement). A cell then takes its number kind and inspection from
+   * its column, not its row.
+   */
+  element?: ElementInfo
 }
 
 /** A column-header cell spanning one level of the (possibly nested) column tree. */
@@ -517,6 +530,13 @@ export interface PivotCell {
   fact: Fact | null
   /** Raw string for a non-numeric fact, when `value` is null. */
   textValue?: string | null
+  /**
+   * The same figure reported in other units — a foreign holding's fair value in
+   * its own currency beside the reporting currency. `fact` is the one in the
+   * section's most-used unit; these are the rest, and no one of them is a
+   * duplicate of another.
+   */
+  alternates?: Fact[]
 }
 
 /** One rendered pivot line. */
@@ -575,4 +595,23 @@ export interface PivotTable {
   scale: ResolvedScale
   /** The configuration this table was built from (default, unless overridden). */
   config: PivotConfig
+  /**
+   * Set when the section can be arranged as a list — it has one axis with a
+   * member per item (a holding, a loan, a lease) and a handful of concepts.
+   * `active` says this table is that arrangement: one row per item, a column
+   * per concept, one date at a time.
+   */
+  list?: PivotList
+}
+
+/** What a list arrangement of a section offers, and what this table shows of it. */
+export interface PivotList {
+  /** The axis whose members are the rows. */
+  axis: string
+  /** This table is the list arrangement. */
+  active: boolean
+  /** The dates the section reports, newest first (empty unless `active`). */
+  periods: PeriodInfo[]
+  /** The date shown (null unless `active`). */
+  period: PeriodInfo | null
 }

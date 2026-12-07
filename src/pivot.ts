@@ -18,7 +18,7 @@
  * the fact's own period/unit metadata is exact (no borrowing from a merged
  * column), which is what fixes the wrong-metadata symptom too.
  */
-import { BLOCK_ORDER, BLOCK_TITLES, humanize, qname } from './constants'
+import { BLOCK_ORDER, BLOCK_TITLES, humanize, qname, stripRoleSuffix } from './constants'
 import { formatDate, numericKindOf } from './format'
 import type {
   AspectKey,
@@ -31,6 +31,7 @@ import type {
   PivotColumn,
   PivotColumnHeader,
   PivotConfig,
+  PivotList,
   PivotRow,
   PivotSlicer,
   PivotTable,
@@ -348,13 +349,84 @@ export function defaultPivotConfig(model: NormalizedReport, ib: InformationBlock
   // Dimensions default to *rows* (nested under the concept): financial statements
   // are tall, not wide, so member breakdowns stack more legibly than they spread
   // across columns. `pivotDimensionsOn` flips them to columns for the matrix view.
-  return {
+  const statement: PivotConfig = {
     rows: ['concept', ...memberAxes.map(dimKey)],
     columns: ['period'],
     slicers: [...(hasEntity ? (['entity'] as AspectKey[]) : []), ...slicerAxes.map(dimKey)],
     scale: 'auto',
     showAbstracts: true,
     dropSparsePeriods: true,
+  }
+  // A schedule — one member per holding, a handful of concepts reported of each — is a
+  // list, not a statement: nested under concepts it repeats every holding once
+  // per concept, and across columns it runs to thousands of them.
+  const listAxis = listAxisOf(facts, scope)
+  if (!listAxis) return statement
+  // The other axes group the list, the one with fewest members outermost.
+  const arity = (a: string): number => membersByAxis.get(a)?.size ?? 0
+  const groups = memberAxes.filter((a) => a !== listAxis).sort((a, b) => arity(a) - arity(b))
+  return pivotAsList({ ...statement, rows: ['concept', ...groups.map(dimKey)] }, listAxis)
+}
+
+/** Fewest members an axis must carry before its section reads as a list. */
+const LIST_MIN_MEMBERS = 10
+
+/**
+ * The axis that makes a section a list, or null when it is an ordinary table:
+ * the axis with the most members, when it has at least `LIST_MIN_MEMBERS` of
+ * them, at least two concepts are reported against it, and it has at least
+ * twice as many members as concepts. A Schedule of Investments (a member per
+ * holding, nine concepts), a table of notes outstanding (twenty notes; their
+ * principal, carrying value and rate) and a table of dividends declared
+ * qualify. A segment note (six segments, forty line items) and a statement of
+ * equity (eight components, twenty line items) do not. Nor does a breakdown of
+ * one concept, however many members it has: with its members down the rows and
+ * its periods across, the statement arrangement is already that list, and it
+ * keeps the comparative a list's single date would drop.
+ */
+function listAxisOf(facts: Fact[], scope: PresentationScope): string | null {
+  const members = new Map<string, Set<string>>()
+  const concepts = new Map<string, Set<string>>()
+  for (const f of facts) {
+    for (const d of f.dimensions ?? []) {
+      if (!dimensionInScope(scope, d)) continue
+      let m = members.get(d.axis)
+      if (!m) members.set(d.axis, (m = new Set()))
+      m.add(d.member ?? d.typedValue ?? DOMAIN)
+      let c = concepts.get(d.axis)
+      if (!c) concepts.set(d.axis, (c = new Set()))
+      c.add(f.element)
+    }
+  }
+  let best: string | null = null
+  for (const [axis, set] of members) {
+    if (best === null || set.size > (members.get(best)?.size ?? 0)) best = axis
+  }
+  if (best === null) return null
+  const count = members.get(best)?.size ?? 0
+  const reported = concepts.get(best)?.size ?? 0
+  return count >= LIST_MIN_MEMBERS && reported >= 2 && count >= 2 * reported ? best : null
+}
+
+/** True when `config` is the list arrangement: concepts across, one date. */
+function isList(config: PivotConfig): boolean {
+  return config.columns.includes('concept')
+}
+
+/**
+ * Arrange a section as a list on `axis`: one row per member of it (grouped by
+ * the section's other axes), a column per concept, and the period a slicer —
+ * one date at a time, chosen by `config.period`. The inverse of
+ * `pivotDimensionsOn`, which puts concepts back on rows and periods on columns.
+ */
+export function pivotAsList(config: PivotConfig, axis: string): PivotConfig {
+  const isDim = (k: AspectKey): boolean => k.startsWith('dim:')
+  const groups = [...config.rows, ...config.columns].filter((k) => isDim(k) && axisOf(k) !== axis)
+  return {
+    ...config,
+    rows: [...groups, dimKey(axis)],
+    columns: ['concept'],
+    slicers: [...config.slicers.filter((k) => k !== 'period'), 'period'],
   }
 }
 
@@ -367,11 +439,17 @@ export function defaultPivotConfig(model: NormalizedReport, ib: InformationBlock
 export function pivotDimensionsOn(config: PivotConfig, placement: 'rows' | 'columns'): PivotConfig {
   const isDim = (k: AspectKey): boolean => k.startsWith('dim:')
   const dims = [...config.rows, ...config.columns].filter(isDim)
-  const rows = config.rows.filter((k) => !isDim(k))
-  const columns = config.columns.filter((k) => !isDim(k))
+  // A list arrangement holds concept on columns and period as a slicer; either
+  // placement here is the statement arrangement, so both go back.
+  const rows: AspectKey[] = ['concept', ...config.rows.filter((k) => !isDim(k) && k !== 'concept')]
+  const columns: AspectKey[] = [
+    'period',
+    ...config.columns.filter((k) => !isDim(k) && k !== 'concept' && k !== 'period'),
+  ]
+  const slicers = config.slicers.filter((k) => k !== 'period')
   if (placement === 'rows') rows.push(...dims)
   else columns.push(...dims)
-  return { ...config, rows, columns }
+  return { ...config, rows, columns, slicers }
 }
 
 // ── Columns ─────────────────────────────────────────────────────────────────
@@ -676,6 +754,73 @@ function resolveScale(facts: Fact[], model: NormalizedReport, requested: Scale):
   return { factor, label, caption }
 }
 
+// ── Units ───────────────────────────────────────────────────────────────────
+
+/**
+ * A cell's facts, one per unit. A filer reports a foreign holding's fair value
+ * twice — in the reporting currency and in the holding's own — as two facts
+ * with the same concept, period and dimensions. Neither is the other's
+ * duplicate, so a cell keeps both: the one in the section's most-used unit is
+ * its value, the rest ride along as `alternates`.
+ */
+class CellIndex {
+  private readonly cells = new Map<string, Fact[]>()
+  private readonly unitUse = new Map<string, number>()
+
+  constructor(facts: Fact[]) {
+    for (const f of facts) {
+      if (f.unit) this.unitUse.set(f.unit, (this.unitUse.get(f.unit) ?? 0) + 1)
+    }
+  }
+
+  /**
+   * File `fact` under `key`. A fact with a different dimensional coordinate
+   * from the cell's current one is a more specific slice and replaces it (the
+   * caller inserts in ascending specificity); one at the same coordinate in
+   * another unit joins it.
+   */
+  put(key: string, fact: Fact): void {
+    const held = this.cells.get(key)
+    if (!held || fullCoordinate(held[0]) !== fullCoordinate(fact)) {
+      this.cells.set(key, [fact])
+      return
+    }
+    const same = held.findIndex((f) => f.unit === fact.unit)
+    if (same >= 0) held[same] = fact
+    else held.push(fact)
+    held.sort(
+      (a, b) =>
+        (this.unitUse.get(b.unit ?? '') ?? 0) - (this.unitUse.get(a.unit ?? '') ?? 0) ||
+        (a.unit ?? '').localeCompare(b.unit ?? '')
+    )
+  }
+
+  get(key: string): Fact[] | undefined {
+    return this.cells.get(key)
+  }
+}
+
+/** A fact's whole dimensional coordinate, as a stable signature. */
+function fullCoordinate(fact: Fact): string {
+  return (fact.dimensions ?? [])
+    .map((d) => `${d.axis}=${memberKey(d)}`)
+    .sort()
+    .join('|')
+}
+
+/** A cell from the facts that share its coordinate (most-used unit first). */
+function cellOf(facts: Fact[] | undefined): PivotRow['cells'][number] {
+  const fact = facts?.[0]
+  if (!fact) return { value: null, fact: null, textValue: null }
+  const cell: PivotRow['cells'][number] = {
+    value: fact.value ?? null,
+    fact,
+    textValue: fact.value === null ? (fact.textValue ?? null) : null,
+  }
+  if (facts.length > 1) cell.alternates = facts.slice(1)
+  return cell
+}
+
 // ── Slicers ─────────────────────────────────────────────────────────────────
 
 function buildSlicers(
@@ -722,6 +867,7 @@ export function buildPivot(
   ib: InformationBlock,
   config: PivotConfig = defaultPivotConfig(model, ib)
 ): PivotTable {
+  if (isList(config)) return buildListPivot(model, ib, config)
   const structure = structureForBlock(model, ib)
   const tree: PresentationTree = structure
     ? presentationTree(model, structure.id)
@@ -840,7 +986,7 @@ export function buildPivot(
   // makes the map's last write the most specific fact.
   const slicerSpecificity = (f: Fact): number =>
     (f.dimensions ?? []).filter((d) => !shownAxes.has(d.axis)).length
-  const factIndex = new Map<string, Fact>()
+  const factIndex = new CellIndex(tableFacts)
   // The row signatures each concept has any fact at, so a row combo with none is
   // ruled out without probing every column (a schedule of investments carries
   // one combo per holding: thousands of combos times every concept).
@@ -851,7 +997,7 @@ export function buildPivot(
     const key = period ? periodKey(period) : ''
     const rowSig = coordinate(byAxis, rowDimAxes)
     const colSig = coordinate(byAxis, colDimAxes)
-    factIndex.set(`${f.element}␟${rowSig}␟${key}␟${colSig}`, f)
+    factIndex.put(`${f.element}␟${rowSig}␟${key}␟${colSig}`, f)
     let sigs = rowSigsByElement.get(f.element)
     if (!sigs) rowSigsByElement.set(f.element, (sigs = new Set()))
     sigs.add(rowSig)
@@ -885,11 +1031,11 @@ export function buildPivot(
     rowSig: string,
     col: PivotColumn,
     binding: 'start' | 'end' | null
-  ): Fact | undefined => {
+  ): Fact[] | undefined => {
     const colSig = colSigOf(col)
     for (const end of periodKeysFor(col, binding)) {
-      const fact = factIndex.get(`${element}␟${rowSig}␟${end}␟${colSig}`)
-      if (fact) return fact
+      const facts = factIndex.get(`${element}␟${rowSig}␟${end}␟${colSig}`)
+      if (facts) return facts
     }
     return undefined
   }
@@ -914,15 +1060,7 @@ export function buildPivot(
     element: string,
     rowSig: string,
     binding: 'start' | 'end' | null
-  ): PivotRow['cells'] =>
-    columns.map((col) => {
-      const fact = lookupFact(element, rowSig, col, binding)
-      return {
-        value: fact?.value ?? null,
-        fact: fact ?? null,
-        textValue: fact && fact.value === null ? (fact.textValue ?? null) : null,
-      }
-    })
+  ): PivotRow['cells'] => columns.map((col) => cellOf(lookupFact(element, rowSig, col, binding)))
 
   const subtotals = calcSubtotals(model)
 
@@ -1060,6 +1198,291 @@ export function buildPivot(
     rows,
     scale: resolveScale(tableFacts, model, config.scale),
     config,
+    ...listOffer(sectionFacts(model, ib), scope),
+  }
+}
+
+/** The `list` a statement-arranged table carries when its section could be one. */
+function listOffer(facts: Fact[], scope: PresentationScope): { list?: PivotList } {
+  const axis = listAxisOf(facts, scope)
+  return axis ? { list: { axis, active: false, periods: [], period: null } } : {}
+}
+
+// ── List arrangement ────────────────────────────────────────────────────────
+
+/** The period shown for one date: the instant at it, else the longest span ending on it. */
+function periodForDate(periods: PeriodInfo[]): PeriodInfo {
+  return [...periods].sort(
+    (a, b) =>
+      Number(b.type === 'instant') - Number(a.type === 'instant') || spanDays(b) - spanDays(a)
+  )[0]
+}
+
+/**
+ * Pivot one section as a list: a row per member of its list axis, a column per
+ * concept, one date. The arrangement a Schedule of Investments is filed in —
+ * each holding on a line with its rate, principal, cost and fair value — where
+ * the statement arrangement would repeat every holding under every concept.
+ *
+ * Rows follow the section's other axes as groups (an industry heading over its
+ * holdings, then that industry's total when the filer reports one), then the
+ * totals reported with no member of the list axis, and the grand total last.
+ * A concept dated by a span (an acquisition date tagged over the period) shows
+ * beside the balances at the span's end.
+ */
+function buildListPivot(
+  model: NormalizedReport,
+  ib: InformationBlock,
+  config: PivotConfig
+): PivotTable {
+  const structure = structureForBlock(model, ib)
+  const tree: PresentationTree = structure
+    ? presentationTree(model, structure.id)
+    : { childrenOf: new Map(), roots: [], indexOf: new Map() }
+  const scope: PresentationScope = structure
+    ? presentationScope(model, structure.id)
+    : { declared: new Set(), listsMembers: false }
+
+  const rowAxes = dimAxes(config.rows)
+  const listAxis = rowAxes[rowAxes.length - 1]
+  const groupAxes = rowAxes.slice(0, -1)
+  const allowedAxes = new Set([...rowAxes, ...dimAxes(config.slicers)])
+  const facts = sectionFacts(model, ib).filter((f) =>
+    (f.dimensions ?? []).every((d) => allowedAxes.has(d.axis) && dimensionInScope(scope, d))
+  )
+  const dicedSlicers = new Map<string, DimensionQualifier | null>()
+  for (const axis of dimAxes(config.slicers)) {
+    dicedSlicers.set(
+      axis,
+      facts.flatMap((f) => f.dimensions ?? []).find((d) => d.axis === axis) ?? null
+    )
+  }
+  const shownAxes = new Set(rowAxes)
+  const tableFacts = facts.filter((f) =>
+    (f.dimensions ?? []).every(
+      (d) =>
+        shownAxes.has(d.axis) ||
+        (dicedSlicers.has(d.axis) && memberKey(d) === memberKey(dicedSlicers.get(d.axis)))
+    )
+  )
+
+  // The dates the list itself is reported at — a date only a total carries is
+  // not a list to show — newest first, and the one this table is diced to.
+  const onList = (f: Fact): boolean => (f.dimensions ?? []).some((d) => d.axis === listAxis)
+  const byDate = new Map<string, PeriodInfo[]>()
+  for (const f of tableFacts) {
+    if (!onList(f)) continue
+    const period = model.periods[f.period]
+    if (!period) continue
+    const held = byDate.get(period.end) ?? []
+    if (!held.includes(period)) held.push(period)
+    byDate.set(period.end, held)
+  }
+  const dates = [...byDate.keys()].sort().reverse()
+  // A schedule is a list as of a date: most of its items are reported at each
+  // balance date. A table of dividends declared is a list with no date of its
+  // own — every item carries its own — so dicing it to one date would show one
+  // item. When no date holds a third of the items, each shows its latest period.
+  const itemsAt = new Map<string, Set<string>>()
+  const allItems = new Set<string>()
+  for (const f of tableFacts) {
+    const item = (f.dimensions ?? []).find((d) => d.axis === listAxis)
+    const end = model.periods[f.period]?.end
+    if (!item || !end) continue
+    allItems.add(memberKey(item))
+    let at = itemsAt.get(end)
+    if (!at) itemsAt.set(end, (at = new Set()))
+    at.add(memberKey(item))
+  }
+  const fullest = Math.max(0, ...[...itemsAt.values()].map((at) => at.size))
+  const asOf = fullest * 3 >= allItems.size
+  const date = !asOf
+    ? null
+    : config.period && byDate.has(config.period)
+      ? config.period
+      : (dates[0] ?? null)
+  const periods = asOf ? dates.map((d) => periodForDate(byDate.get(d) ?? [])) : []
+  const period = date ? periodForDate(byDate.get(date) ?? []) : null
+
+  // The facts shown. As of a date: those ending on it, and where a concept
+  // reports one coordinate over two periods ending on it, the instant, else
+  // the longest span. With no date: each coordinate's most recent period.
+  const ending = asOf
+    ? tableFacts.filter((f) => model.periods[f.period]?.end === date)
+    : tableFacts.filter((f) => model.periods[f.period] !== undefined)
+  const keyOf = (f: Fact): string => `${f.element}␟${coordinate(memberByAxis(f), rowAxes)}`
+  const later = (a: PeriodInfo, b: PeriodInfo): PeriodInfo =>
+    a.end === b.end ? periodForDate([a, b]) : a.end > b.end ? a : b
+  const shownPeriod = new Map<string, PeriodInfo>()
+  for (const f of ending) {
+    const key = keyOf(f)
+    const held = shownPeriod.get(key)
+    const mine = model.periods[f.period]
+    shownPeriod.set(key, held ? later(held, mine) : mine)
+  }
+  const dated = ending.filter((f) => shownPeriod.get(keyOf(f)) === model.periods[f.period])
+  const index = new CellIndex(dated)
+  const sigsByElement = new Map<string, Set<string>>()
+  for (const f of dated) {
+    const key = keyOf(f)
+    index.put(key, f)
+    let sigs = sigsByElement.get(f.element)
+    if (!sigs) sigsByElement.set(f.element, (sigs = new Set()))
+    sigs.add(key.slice(f.element.length + 1))
+  }
+
+  // Columns: the concepts the list reports, in presentation order.
+  const listed = new Set(dated.filter(onList).map((f) => f.element))
+  const columns: PivotColumn[] = []
+  const placed = new Set<string>()
+  const place = (id: string, label: string | null): void => {
+    if (placed.has(id) || !listed.has(id)) return
+    const element = elementOf(model, id)
+    if (element.abstract || element.itemType === 'textBlock') return
+    placed.add(id)
+    columns.push({
+      key: id,
+      period,
+      members: [],
+      label: stripRoleSuffix(label ?? element.label),
+      element,
+    })
+  }
+  const seen = new Set<string>()
+  const walk = (arc: PresArcRef): void => {
+    if (seen.has(arc.child)) return
+    seen.add(arc.child)
+    place(arc.child, arc.label)
+    for (const child of tree.childrenOf.get(arc.child) ?? []) walk(child)
+  }
+  for (const root of tree.roots) walk({ child: root, label: null, binding: null, negated: false })
+  for (const id of listed) place(id, null)
+
+  const cellsAt = (sig: string): PivotRow['cells'] =>
+    columns.map((col) => cellOf(index.get(`${col.key}␟${sig}`)))
+  const reports = (sig: string): boolean =>
+    columns.some((col) => sigsByElement.get(col.key)?.has(sig))
+
+  // Rows. `memberCombos` orders by the group axes, then the list axis, with
+  // each axis's own total after its members.
+  const axisElement = elementOf(model, listAxis)
+  const combos = memberCombos(dated, rowAxes, tree.indexOf, true).filter((c) => reports(c.sig))
+  const groupOf = (c: MemberCombo): DimensionQualifier[] =>
+    c.members.filter((m) => m.axis !== listAxis)
+  const groupSig = (c: MemberCombo): string =>
+    coordinate(new Map(groupOf(c).map((m) => [m.axis, m])), groupAxes)
+  const hasItem = (c: MemberCombo): boolean => c.members.some((m) => m.axis === listAxis)
+  const labelOf = (members: DimensionQualifier[]): string =>
+    members.map((m) => m.memberLabel).join(' · ')
+
+  const items = combos.filter(hasItem)
+  const totals = combos.filter((c) => !hasItem(c))
+  const totalBySig = new Map(totals.map((c) => [groupSig(c), c]))
+  const usedTotals = new Set<MemberCombo>()
+
+  const rows: PivotRow[] = []
+  const pushTotal = (c: MemberCombo, label: string, depth: number): void => {
+    rows.push({
+      key: `total␟${c.sig}`,
+      element: axisElement,
+      depth,
+      header: false,
+      isSubtotal: true,
+      members: [],
+      cells: cellsAt(c.sig),
+      label,
+    })
+  }
+  let open: MemberCombo | null = null
+  const closeGroup = (): void => {
+    if (!open) return
+    const total = totalBySig.get(groupSig(open))
+    if (total && groupOf(open).length) {
+      usedTotals.add(total)
+      pushTotal(total, `Total ${labelOf(groupOf(open))}`, 1)
+    }
+    open = null
+  }
+  for (const c of items) {
+    const group = groupOf(c)
+    if (!open || groupSig(open) !== groupSig(c)) {
+      closeGroup()
+      open = c
+      if (group.length) {
+        rows.push({
+          key: `group␟${groupSig(c)}`,
+          element: elementOf(model, group[group.length - 1].member ?? group[0].axis),
+          depth: 0,
+          header: true,
+          isSubtotal: false,
+          members: [],
+          cells: [],
+          label: labelOf(group),
+        })
+      }
+    }
+    rows.push({
+      key: c.sig,
+      element: axisElement,
+      depth: group.length ? 1 : 0,
+      header: false,
+      isSubtotal: false,
+      members: c.members.filter((m) => m.axis === listAxis),
+      cells: cellsAt(c.sig),
+    })
+  }
+  closeGroup()
+
+  // Totals the filer reports by another axis alone (a fund that names each
+  // holding by a sentence and totals by industry separately), under a heading
+  // naming the axes, then the grand total.
+  // One heading per set of axes, the single-axis totals before the crossed ones.
+  const axesOf = (c: MemberCombo): string => c.members.map((m) => m.axis).join('|')
+  const loose = totals
+    .filter((c) => !usedTotals.has(c) && c.members.length)
+    .map((c, i) => ({ c, i }))
+    .sort(
+      (a, b) =>
+        a.c.members.length - b.c.members.length ||
+        axesOf(a.c).localeCompare(axesOf(b.c)) ||
+        a.i - b.i
+    )
+    .map(({ c }) => c)
+  let heading: string | null = null
+  for (const c of loose) {
+    const by = [...new Set(c.members.map((m) => m.axisLabel || humanize(m.axis)))].join(' · ')
+    if (axesOf(c) !== heading) {
+      heading = axesOf(c)
+      rows.push({
+        key: `by␟${heading}`,
+        element: elementOf(model, c.members[0].axis),
+        depth: 0,
+        header: true,
+        isSubtotal: false,
+        members: [],
+        cells: [],
+        label: `By ${by}`,
+      })
+    }
+    pushTotal(c, labelOf(c.members), 1)
+  }
+  const grand = totals.find((c) => !c.members.length)
+  if (grand) pushTotal(grand, 'Total', 0)
+
+  return {
+    ib,
+    blockType: ib.blockType,
+    title: sectionTitle(ib, structure),
+    structureName: ib.structureId ? null : (structure?.structureName ?? ib.label ?? null),
+    definition: structure?.definition ?? null,
+    kind: structure?.kind ?? null,
+    slicers: buildSlicers(model, config, dicedSlicers),
+    columnHeaders: [columns.map((c) => ({ label: c.label, span: 1 }))],
+    columns,
+    rows,
+    scale: resolveScale(dated, model, config.scale),
+    config,
+    list: { axis: listAxis, active: true, periods, period },
   }
 }
 
