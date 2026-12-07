@@ -105,7 +105,8 @@ function symbolFor(unit: UnitInfo | undefined): string {
 }
 
 export function FactInspector({ report, table, row, columnIndex, onClose }: FactInspectorProps) {
-  const { element } = row
+  // A list's cell is measured by its column's concept; a statement's by its row's.
+  const element = table.columns[columnIndex]?.element ?? row.element
   const cell = row.cells[columnIndex]
   const fact = cell?.fact ?? null
   const period = fact ? report.periods[fact.period] : null
