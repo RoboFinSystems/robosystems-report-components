@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { currencySymbolFor, formatValue, humanizeDuration } from '../src/format'
+import { currencySymbolFor, formatDateValue, formatValue, humanizeDuration } from '../src/format'
 
 describe('formatValue — numeric kinds', () => {
   it('scales a percent fact ×100 and suffixes % (0.10 → 10%)', () => {
@@ -39,6 +39,34 @@ describe('formatValue — numeric kinds', () => {
   it('renders absent values as an em-dash', () => {
     expect(formatValue(null)).toBe('—')
     expect(formatValue(undefined)).toBe('—')
+  })
+})
+
+describe('formatValue: the places a section states', () => {
+  it('shows a scaled amount to the places it is given', () => {
+    expect(formatValue(33_300_000, { symbol: '$', scaleFactor: 1e6, fractionDigits: 1 })).toBe(
+      '$33.3'
+    )
+    expect(formatValue(-400_000, { symbol: '$', scaleFactor: 1e6, fractionDigits: 1 })).toBe(
+      '$(0.4)'
+    )
+  })
+
+  it('drops the cents from whole dollars when told there are none', () => {
+    expect(formatValue(10_000_000, { symbol: '$', fractionDigits: 0 })).toBe('$10,000,000')
+    expect(formatValue(10_000_000, { symbol: '$' })).toBe('$10,000,000.00')
+  })
+})
+
+describe('formatDateValue', () => {
+  it('reads a date a fact states as its value', () => {
+    expect(formatDateValue('2030-08-13')).toBe('Aug 13, 2030')
+  })
+
+  it('leaves anything else alone', () => {
+    expect(formatDateValue('Senior secured loan due 2030-08-13')).toBeNull()
+    expect(formatDateValue('P10Y')).toBeNull()
+    expect(formatDateValue(null)).toBeNull()
   })
 })
 

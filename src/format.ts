@@ -63,6 +63,15 @@ export function humanizeDuration(value: string | null | undefined): string | nul
   return `${sign ?? ''}${parts.join(' ')}`
 }
 
+/**
+ * A date a fact states as its value (`2030-08-13`, a maturity date) → `Aug 13,
+ * 2030`, or null when the text is anything else.
+ */
+export function formatDateValue(value: string | null | undefined): string | null {
+  const text = value?.trim() ?? ''
+  return /^\d{4}-\d{2}-\d{2}$/.test(text) ? formatDate(text) : null
+}
+
 /** A human description of a period — "As of …" for instants, a span for durations. */
 export function formatPeriod(period: PeriodInfo): string {
   if (period.type === 'instant') {
@@ -111,6 +120,12 @@ export interface ValueFormat {
   symbol?: string | null
   /** Divide monetary values by this (e.g. 1e6 to show millions); default 1. */
   scaleFactor?: number
+  /**
+   * Decimal places for a monetary value, when the section's own precision says
+   * (a schedule stated in millions to one place; whole dollars with no cents).
+   * Default: none when scaled, two when not.
+   */
+  fractionDigits?: number
 }
 
 /**
@@ -132,7 +147,7 @@ export function formatValue(value: number | null | undefined, fmt: ValueFormat =
   if (kind === 'perShare') {
     minFrac = maxFrac = 2
   } else if (kind === 'monetary') {
-    minFrac = maxFrac = scale > 1 ? 0 : 2
+    minFrac = maxFrac = fmt.fractionDigits ?? (scale > 1 ? 0 : 2)
   } else if (kind === 'percent') {
     maxFrac = 2
   } else if (kind === 'pure') {
