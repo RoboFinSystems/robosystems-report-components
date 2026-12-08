@@ -27,5 +27,5 @@ export async function parseReportDocument(
   const format = detectReportFormat(json)
   if (format === 'tavi') return { format, report: parseTavi(json) }
   if (format === 'holon') return { format, report: await parseJsonld(json) }
-  throw new Error('Not a report document: expected a holon (JSON-LD) or a Tavi compiled model')
+  throw new Error('Not a report document: expected a holon (JSON-LD) or Tavi JSON')
 }
