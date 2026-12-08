@@ -557,6 +557,11 @@ export interface PivotRow {
   /** The filer's preferred label for this row's presentation arc, when declared. */
   label?: string
   /**
+   * A header taken from the items' own names (an issuer over its holdings)
+   * rather than from a concept or an axis: shown as written, not as a caption.
+   */
+  named?: boolean
+  /**
    * The arc's preferred-label role is a `negated*` variant: display each cell
    * value sign-flipped (accounting parentheses). Fact values stay untouched —
    * this is presentation, so inspection and analysis read the raw fact.
@@ -572,6 +577,12 @@ export interface ResolvedScale {
   label: string
   /** Header caption, e.g. `In millions, except per-share amounts`, or null. */
   caption: string | null
+  /**
+   * Decimal places monetary values show at this scale, when the facts' own
+   * precision says: one for amounts rounded to hundred-thousands and shown in
+   * millions, none for whole dollars. Absent leaves it to the formatter.
+   */
+  fractionDigits?: number
 }
 
 /** A fully pivoted section — the render input, and the raw fact table's source. */

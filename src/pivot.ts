@@ -720,13 +720,18 @@ function resolveScale(facts: Fact[], model: NormalizedReport, requested: Scale):
 
   let factor = 1
   let label = ''
+  let fractionDigits: number | undefined
   if (requested !== 'auto') {
     ;({ factor, label } = SCALE_FACTOR[requested])
   } else {
     const decimalsCount = new Map<number, number>()
+    let whole = 0
+    let finer = 0
     for (const f of facts) {
       if (f.value === null || kindOf(f.element) !== 'monetary') continue
       const d = f.decimals === null || f.decimals === 'INF' ? NaN : Number(f.decimals)
+      if (Number.isNaN(d) || d > 0) finer++
+      else if (d === 0) whole++
       if (Number.isNaN(d) || d >= 0) continue
       decimalsCount.set(d, (decimalsCount.get(d) ?? 0) + 1)
     }
@@ -739,8 +744,13 @@ function resolveScale(facts: Fact[], model: NormalizedReport, requested: Scale):
       }
     }
     if (dominant <= -9) ({ factor, label } = SCALE_FACTOR.billions)
-    else if (dominant <= -6) ({ factor, label } = SCALE_FACTOR.millions)
+    else if (dominant <= -4) ({ factor, label } = SCALE_FACTOR.millions)
     else if (dominant <= -3) ({ factor, label } = SCALE_FACTOR.thousands)
+    // Amounts rounded to hundred-thousands are printed in millions to one
+    // place (29,477.5), not in thousands with two idle zeros; whole dollars are
+    // printed without cents.
+    if (factor > 1) fractionDigits = Math.max(0, dominant + Math.log10(factor))
+    else if (whole > 0 && finer === 0) fractionDigits = 0
   }
 
   let caption: string | null = null
@@ -751,7 +761,11 @@ function resolveScale(facts: Fact[], model: NormalizedReport, requested: Scale):
     })
     caption = hasPerShare ? `In ${label}, except per-share amounts` : `In ${label}`
   }
-  return { factor, label, caption }
+  // Said only where it differs from what the formatter does unasked.
+  const unasked = factor > 1 ? 0 : 2
+  return fractionDigits === undefined || fractionDigits === unasked
+    ? { factor, label, caption }
+    : { factor, label, caption, fractionDigits }
 }
 
 // ── Units ───────────────────────────────────────────────────────────────────
@@ -1218,6 +1232,37 @@ function periodForDate(periods: PeriodInfo[]): PeriodInfo {
   )[0]
 }
 
+/** What a filer writes between the parts of an item's name: `Issuer | Instrument`. */
+const NAME_SEPARATOR = ' | '
+
+/**
+ * `items` with those that share a lead (within one group) brought together at
+ * the place of the first; everything else stays where it was.
+ */
+function gatherByLead<T>(
+  items: T[],
+  groupSig: (item: T) => string,
+  leadOf: (item: T) => string | null
+): T[] {
+  const buckets = new Map<string, T[]>()
+  const order: T[][] = []
+  for (const item of items) {
+    const lead = leadOf(item)
+    if (lead === null) {
+      order.push([item])
+      continue
+    }
+    const key = `${groupSig(item)}␟${lead}`
+    let bucket = buckets.get(key)
+    if (!bucket) {
+      buckets.set(key, (bucket = []))
+      order.push(bucket)
+    }
+    bucket.push(item)
+  }
+  return order.flat()
+}
+
 /**
  * Pivot one section as a list: a row per member of its list axis, a column per
  * concept, one date. The arrangement a Schedule of Investments is filed in —
@@ -1375,8 +1420,24 @@ function buildListPivot(
   const labelOf = (members: DimensionQualifier[]): string =>
     members.map((m) => m.memberLabel).join(' · ')
 
-  const items = combos.filter(hasItem)
   const totals = combos.filter((c) => !hasItem(c))
+  // A filer that names each item `Issuer | Instrument` has written the group
+  // into the name. Where most names are written that way and the leading part
+  // repeats, it heads its items once and each row keeps the rest.
+  const nameOf = (c: MemberCombo): string =>
+    c.members.find((m) => m.axis === listAxis)?.memberLabel ?? ''
+  const leadOf = (c: MemberCombo): string | null => {
+    const name = nameOf(c)
+    const at = name.indexOf(NAME_SEPARATOR)
+    return at > 0 ? name.slice(0, at) : null
+  }
+  const listedItems = combos.filter(hasItem)
+  const led = listedItems.filter((c) => leadOf(c) !== null)
+  const byName =
+    led.length * 2 >= listedItems.length &&
+    new Set(led.map((c) => `${groupSig(c)}␟${leadOf(c)}`)).size < led.length
+  // Items that share a lead sit together, where the first of them stood.
+  const items = byName ? gatherByLead(listedItems, groupSig, leadOf) : listedItems
   const totalBySig = new Map(totals.map((c) => [groupSig(c), c]))
   const usedTotals = new Set<MemberCombo>()
 
@@ -1394,6 +1455,7 @@ function buildListPivot(
     })
   }
   let open: MemberCombo | null = null
+  let openLead: string | null = null
   const closeGroup = (): void => {
     if (!open) return
     const total = totalBySig.get(groupSig(open))
@@ -1408,6 +1470,7 @@ function buildListPivot(
     if (!open || groupSig(open) !== groupSig(c)) {
       closeGroup()
       open = c
+      openLead = null
       if (group.length) {
         rows.push({
           key: `group␟${groupSig(c)}`,
@@ -1421,13 +1484,37 @@ function buildListPivot(
         })
       }
     }
+    const base = group.length ? 1 : 0
+    const lead = byName ? leadOf(c) : null
+    if (lead !== null && lead !== openLead) {
+      rows.push({
+        key: `name␟${groupSig(c)}␟${lead}`,
+        element: axisElement,
+        depth: base,
+        header: true,
+        isSubtotal: false,
+        members: [],
+        cells: [],
+        label: lead,
+        named: true,
+      })
+    }
+    openLead = lead
+    const own = c.members.filter((m) => m.axis === listAxis)
     rows.push({
       key: c.sig,
       element: axisElement,
-      depth: group.length ? 1 : 0,
+      depth: lead === null ? base : base + 1,
       header: false,
       isSubtotal: false,
-      members: c.members.filter((m) => m.axis === listAxis),
+      // Under its lead a row is named by the rest; the fact keeps the whole name.
+      members:
+        lead === null
+          ? own
+          : own.map((m) => ({
+              ...m,
+              memberLabel: m.memberLabel.slice(lead.length + NAME_SEPARATOR.length),
+            })),
       cells: cellsAt(c.sig),
     })
   }

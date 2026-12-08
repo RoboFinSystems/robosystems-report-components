@@ -16,6 +16,7 @@ import { humanize, isExternalFactUrl } from '../constants'
 import {
   currencySymbolFor,
   formatDate,
+  formatDateValue,
   formatValue,
   humanizeDuration,
   numericKindOf,
@@ -166,6 +167,9 @@ const styles: Record<string, CSSProperties> = {
     letterSpacing: '0.02em',
     color: 'var(--rs-muted, #6b7280)',
   },
+  // A heading taken from the items' own names (an issuer over its holdings):
+  // a name to read, so it is set as one and not as a caption.
+  namedRowLabel: { padding: '0.45rem 0.75rem 0.2rem', fontWeight: 600 },
   numCell: {
     padding: '0.3rem 0.75rem',
     textAlign: 'right',
@@ -340,7 +344,7 @@ export function StatementTable({
                     <td
                       colSpan={totalCols + 1}
                       style={{
-                        ...styles.headerRowLabel,
+                        ...(row.named ? styles.namedRowLabel : styles.headerRowLabel),
                         paddingLeft: `${row.depth * 20 + 12}px`,
                       }}
                       title={row.element.qname}
@@ -424,8 +428,10 @@ export function StatementTable({
                       cell.value === null && cell.textValue != null && cell.textValue !== ''
                     // An ISO-8601 duration term (P10Y) reads as a value, not prose:
                     // humanize it and keep it right-aligned with the numbers.
+                    // So does a date (a maturity, an acquisition date).
                     const duration = isText ? humanizeDuration(cell.textValue) : null
-                    const isProse = isText && !duration
+                    const dateValue = isText ? formatDateValue(cell.textValue) : null
+                    const isProse = isText && !duration && !dateValue
                     const unit = cell.fact?.unit && units ? units[cell.fact.unit] : undefined
                     // A list's cell is measured by its column's concept.
                     const element = columns[i].element
@@ -456,7 +462,7 @@ export function StatementTable({
                     // fact tagged +999; the fact itself stays untouched.
                     const shown = row.negated && cell.value !== null ? -cell.value : cell.value
                     const display = isText
-                      ? (duration ?? enumerationLabel(cell.textValue ?? ''))
+                      ? (duration ?? dateValue ?? enumerationLabel(cell.textValue ?? ''))
                       : cell.fact === null
                         ? ''
                         : shown === 0
@@ -465,6 +471,7 @@ export function StatementTable({
                               numericKind: kind,
                               symbol: cellSymbol(unit),
                               scaleFactor: scale.factor,
+                              fractionDigits: scale.fractionDigits,
                             })
                     return (
                       <td
@@ -482,6 +489,7 @@ export function StatementTable({
                                 numericKind: kind,
                                 symbol: cellSymbol(alt.unit && units ? units[alt.unit] : undefined),
                                 scaleFactor: scale.factor,
+                                fractionDigits: scale.fractionDigits,
                               })}
                             </span>
                           )

@@ -118,8 +118,8 @@ describe('presentation-arc preferred labels', () => {
     const table = buildPivots(report())[0]
     render(<StatementTable table={table} />)
     expect(screen.getByText('Less short-term portion')).toBeTruthy()
-    expect(screen.getByText('$(999.00)')).toBeTruthy()
-    expect(screen.getByText('$8,468.00')).toBeTruthy()
+    expect(screen.getByText('$(999)')).toBeTruthy()
+    expect(screen.getByText('$8,468')).toBeTruthy()
     // Presentation only — the underlying fact keeps its tagged sign.
     const ltdc = table.rows.find((r) => r.element.id === LTDC)
     expect(ltdc?.cells[0]?.fact?.value).toBe(999)

@@ -277,6 +277,112 @@ describe('the list arrangement', () => {
   })
 })
 
+describe('a list whose items are named issuer | instrument', () => {
+  // Four holdings to an issuer, each issuer within one industry.
+  const issuerOf = (h: number): string => `Issuer ${h % 2}${Math.floor(h / 8)}`
+  const named = (): NormalizedReport => {
+    const report = schedule()
+    for (const f of report.facts) {
+      for (const d of f.dimensions ?? []) {
+        if (d.axis !== HOLDING) continue
+        const h = Number(d.typedValue?.slice(9, 11))
+        d.memberLabel = `${issuerOf(h)} | Loan ${String(h).padStart(2, '0')}`
+      }
+    }
+    return report
+  }
+
+  it('heads each issuer once and names its rows by the rest', () => {
+    const report = named()
+    const table = buildPivot(report, report.informationBlocks[0])
+    const heads = table.rows.filter((r) => r.named)
+    expect(heads).toHaveLength(HOLDINGS / 4)
+    expect(heads.every((r) => r.header && r.depth === 1)).toBe(true)
+    const start = table.rows.findIndex((r) => r.named)
+    expect(table.rows.slice(start - 1, start + 6).map((r) => labelOf(r))).toEqual([
+      'Software',
+      'Issuer 00',
+      'Loan 00',
+      'Loan 02',
+      'Loan 04',
+      'Loan 06',
+      'Issuer 01',
+    ])
+    const items = table.rows.filter((r) => !r.header && !r.isSubtotal)
+    expect(items).toHaveLength(HOLDINGS)
+    expect(items.every((r) => r.depth === 2)).toBe(true)
+    // The fact still carries the whole name.
+    const fact = items[0].cells[3].fact
+    expect(fact?.dimensions?.find((d) => d.axis === HOLDING)?.memberLabel).toBe(
+      'Issuer 00 | Loan 00'
+    )
+    expect(new Set(table.rows.map((r) => r.key)).size).toBe(table.rows.length)
+  })
+
+  it('leaves names written any other way as they are', () => {
+    const report = schedule()
+    const table = buildPivot(report, report.informationBlocks[0])
+    expect(table.rows.some((r) => r.named)).toBe(false)
+  })
+
+  it('sets the issuer as a name, not as a caption', () => {
+    const report = named()
+    render(
+      <StatementTable
+        table={buildPivot(report, report.informationBlocks[0])}
+        units={report.units}
+      />
+    )
+    expect(screen.getByText('Issuer 00').style.textTransform).toBe('')
+    expect(screen.getByText('Software').style.textTransform).toBe('uppercase')
+  })
+})
+
+describe('how a list states its amounts and dates', () => {
+  const rounded = (decimals: string): NormalizedReport => {
+    const report = schedule()
+    for (const f of report.facts) f.decimals = decimals
+    return report
+  }
+
+  it('shows amounts rounded to hundred-thousands in millions to one place', () => {
+    const report = rounded('-5')
+    const table = buildPivot(report, report.informationBlocks[0])
+    expect(table.scale).toMatchObject({ factor: 1e6, label: 'millions', fractionDigits: 1 })
+    render(<StatementTable table={table} units={report.units} />)
+    expect(screen.getAllByText('$1.0').length).toBeGreaterThan(0)
+    expect(screen.getByText('$39.6')).toBeTruthy()
+  })
+
+  it('shows whole dollars without cents', () => {
+    const report = rounded('0')
+    const table = buildPivot(report, report.informationBlocks[0])
+    expect(table.scale).toMatchObject({ factor: 1, fractionDigits: 0 })
+    render(<StatementTable table={table} units={report.units} />)
+    expect(screen.getAllByText('$1,000,000').length).toBeGreaterThan(0)
+  })
+
+  it('leaves thousands as they were', () => {
+    const report = schedule()
+    const table = buildPivot(report, report.informationBlocks[0])
+    expect(table.scale.factor).toBe(1e3)
+    expect(table.scale.fractionDigits).toBeUndefined()
+  })
+
+  it('reads a date as a date, on one line', () => {
+    const report = schedule()
+    render(
+      <StatementTable
+        table={buildPivot(report, report.informationBlocks[0])}
+        units={report.units}
+      />
+    )
+    const cell = screen.getAllByText('Dec 11, 2024')[0]
+    expect(cell.style.whiteSpace).toBe('nowrap')
+    expect(cell.style.textAlign).toBe('right')
+  })
+})
+
 describe('which sections open as a list', () => {
   const only = (keep: (f: Fact) => boolean): NormalizedReport => {
     const report = schedule()
