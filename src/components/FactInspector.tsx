@@ -15,7 +15,7 @@ import {
   humanizeDuration,
   numericKindOf,
 } from '../format'
-import type { NormalizedReport, PivotRow, PivotTable, UnitInfo } from '../model'
+import type { Fact, NormalizedReport, PivotRow, PivotTable, UnitInfo } from '../model'
 import { footCheck } from '../project'
 import { attributionWords, isHttpIri, provenanceWords, shortHash } from '../provenance'
 import { LineageWalk } from './LineageWalk'
@@ -26,6 +26,12 @@ export interface FactInspectorProps {
   row: PivotRow
   columnIndex: number
   onClose?: () => void
+  /**
+   * What the host shows as evidence for the cell's fact, above how it was made:
+   * the page of a document with the value marked, a link to a record. The host
+   * owns it; this package knows no document formats. Nothing shows for null.
+   */
+  renderEvidence?: (fact: Fact) => ReactNode
 }
 
 const styles: Record<string, CSSProperties> = {
@@ -104,7 +110,14 @@ function symbolFor(unit: UnitInfo | undefined): string {
   return unit?.symbol ?? currencySymbolFor(unit?.measure) ?? '$'
 }
 
-export function FactInspector({ report, table, row, columnIndex, onClose }: FactInspectorProps) {
+export function FactInspector({
+  report,
+  table,
+  row,
+  columnIndex,
+  onClose,
+  renderEvidence,
+}: FactInspectorProps) {
   // A list's cell is measured by its column's concept; a statement's by its row's.
   const element = table.columns[columnIndex]?.element ?? row.element
   const cell = row.cells[columnIndex]
@@ -114,6 +127,7 @@ export function FactInspector({ report, table, row, columnIndex, onClose }: Fact
   const kind = numericKindOf(element)
   const dims = fact?.dimensions ?? row.members
   const foot = footCheck(report, table, element.id, columnIndex)
+  const evidence = fact && renderEvidence ? renderEvidence(fact) : null
   const sym = symbolFor(unit)
 
   return (
@@ -162,6 +176,13 @@ export function FactInspector({ report, table, row, columnIndex, onClose }: Fact
         {element.balance ? <Field k="Balance">{element.balance}</Field> : null}
         {fact?.decimals ? <Field k="Decimals">{fact.decimals}</Field> : null}
       </div>
+
+      {evidence ? (
+        <div style={styles.footing} data-testid="fact-evidence">
+          <div style={styles.footTitle}>Where it was read</div>
+          {evidence}
+        </div>
+      ) : null}
 
       {fact?.provenance ? (
         <div style={styles.footing} data-testid="fact-provenance">

@@ -116,3 +116,36 @@ describe('FactInspector — how a figure was made', () => {
     expect(screen.queryByText('How it was made')).toBeNull()
   })
 })
+
+// What a fact was read from is the host's to draw: the package hands it the
+// fact and shows what comes back, under its own heading.
+describe('FactInspector — evidence the host draws', () => {
+  const open = (renderEvidence?: Parameters<typeof FactInspector>[0]['renderEvidence']) => {
+    const table = buildPivots(report())[0]
+    const row = table.rows.find((r) => r.element.id === CASH)!
+    render(
+      <FactInspector
+        report={report()}
+        table={table}
+        row={row}
+        columnIndex={0}
+        renderEvidence={renderEvidence}
+      />
+    )
+  }
+
+  it('shows what the host returns for the fact in the cell', () => {
+    open((fact) => <span>page for {fact.id}</span>)
+    expect(screen.getByTestId('fact-evidence')).toBeTruthy()
+    expect(screen.getByText('Where it was read')).toBeTruthy()
+    expect(screen.getByText('page for cash')).toBeTruthy()
+  })
+
+  it('shows no heading when the host has nothing for the fact, or is not asked', () => {
+    open(() => null)
+    expect(screen.queryByTestId('fact-evidence')).toBeNull()
+    open()
+    expect(screen.queryByTestId('fact-evidence')).toBeNull()
+    expect(screen.queryByText('Where it was read')).toBeNull()
+  })
+})

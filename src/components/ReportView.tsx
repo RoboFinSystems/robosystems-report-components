@@ -3,9 +3,9 @@
  * and an inline fact inspector wired to cell selection. This is the one
  * component a consuming app typically renders.
  */
-import type { CSSProperties } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { useMemo, useState } from 'react'
-import type { NormalizedReport, PivotRow } from '../model'
+import type { Fact, NormalizedReport, PivotRow } from '../model'
 import { buildPivots, pivotDimensionsOn } from '../pivot'
 import { FactInspector } from './FactInspector'
 import { StatementTable } from './StatementTable'
@@ -16,6 +16,11 @@ export interface ReportViewProps {
   inspect?: boolean
   /** Initial placement for dimension breakdowns (default `rows`). */
   dimensionAxis?: 'rows' | 'columns'
+  /**
+   * Evidence the host draws for an inspected fact (see `FactInspector`). With
+   * it the panel is wider: a page needs the room.
+   */
+  renderEvidence?: (fact: Fact) => ReactNode
 }
 
 interface Selection {
@@ -39,6 +44,11 @@ const styles: Record<string, CSSProperties> = {
   layoutWithLineagePanel: {
     gridTemplateColumns: 'minmax(0, 1fr) minmax(340px, 520px)',
   },
+  // A host that draws evidence draws a page beside the statement it came from:
+  // wider than the plain panel, and never so wide the value's column is lost.
+  layoutWithEvidencePanel: {
+    gridTemplateColumns: 'minmax(0, 1.25fr) minmax(340px, 1fr)',
+  },
   entity: {
     fontFamily: 'var(--rs-font-heading, var(--rs-font-sans, sans-serif))',
     textAlign: 'center',
@@ -53,7 +63,12 @@ const styles: Record<string, CSSProperties> = {
   panel: { position: 'sticky', top: '1rem' },
 }
 
-export function ReportView({ report, inspect = true, dimensionAxis = 'rows' }: ReportViewProps) {
+export function ReportView({
+  report,
+  inspect = true,
+  dimensionAxis = 'rows',
+  renderEvidence,
+}: ReportViewProps) {
   const [dimAxis, setDimAxis] = useState<'rows' | 'columns'>(dimensionAxis)
   const [selection, setSelection] = useState<Selection | null>(null)
 
@@ -108,7 +123,9 @@ export function ReportView({ report, inspect = true, dimensionAxis = 'rows' }: R
           ...(inspect && selectedRow
             ? report.lineage
               ? styles.layoutWithLineagePanel
-              : styles.layoutWithPanel
+              : renderEvidence
+                ? styles.layoutWithEvidencePanel
+                : styles.layoutWithPanel
             : {}),
         }}
       >
@@ -145,6 +162,7 @@ export function ReportView({ report, inspect = true, dimensionAxis = 'rows' }: R
               row={selectedRow}
               columnIndex={selection.columnIndex}
               onClose={() => setSelection(null)}
+              renderEvidence={renderEvidence}
             />
           </div>
         ) : null}
