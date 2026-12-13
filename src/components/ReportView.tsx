@@ -18,7 +18,7 @@ export interface ReportViewProps {
   dimensionAxis?: 'rows' | 'columns'
   /**
    * Evidence the host draws for an inspected fact (see `FactInspector`). With
-   * it the panel takes the wider layout: a page needs the room.
+   * it the panel is wider: a page needs the room.
    */
   renderEvidence?: (fact: Fact) => ReactNode
 }
@@ -39,11 +39,15 @@ const styles: Record<string, CSSProperties> = {
   layoutWithPanel: {
     gridTemplateColumns: 'minmax(0, 1fr) 340px',
   },
-  // A file that carries its lineage opens a figure onto a line table, and a
-  // host that draws evidence draws a page: both need the room a 340px panel
-  // does not have.
+  // A file that carries its lineage opens a figure onto a line table, which
+  // needs the room a 340px panel does not have.
   layoutWithLineagePanel: {
     gridTemplateColumns: 'minmax(0, 1fr) minmax(340px, 520px)',
+  },
+  // A host that draws evidence draws a page beside the statement it came from:
+  // wider than the plain panel, and never so wide the value's column is lost.
+  layoutWithEvidencePanel: {
+    gridTemplateColumns: 'minmax(0, 1.25fr) minmax(340px, 1fr)',
   },
   entity: {
     fontFamily: 'var(--rs-font-heading, var(--rs-font-sans, sans-serif))',
@@ -117,9 +121,11 @@ export function ReportView({
         style={{
           ...styles.layout,
           ...(inspect && selectedRow
-            ? report.lineage || renderEvidence
+            ? report.lineage
               ? styles.layoutWithLineagePanel
-              : styles.layoutWithPanel
+              : renderEvidence
+                ? styles.layoutWithEvidencePanel
+                : styles.layoutWithPanel
             : {}),
         }}
       >

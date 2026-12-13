@@ -27,7 +27,7 @@ export interface FactInspectorProps {
   columnIndex: number
   onClose?: () => void
   /**
-   * What the host shows as evidence for the cell's fact, under how it was made:
+   * What the host shows as evidence for the cell's fact, above how it was made:
    * the page of a document with the value marked, a link to a record. The host
    * owns it; this package knows no document formats. Nothing shows for null.
    */
@@ -177,6 +177,13 @@ export function FactInspector({
         {fact?.decimals ? <Field k="Decimals">{fact.decimals}</Field> : null}
       </div>
 
+      {evidence ? (
+        <div style={styles.footing} data-testid="fact-evidence">
+          <div style={styles.footTitle}>Where it was read</div>
+          {evidence}
+        </div>
+      ) : null}
+
       {fact?.provenance ? (
         <div style={styles.footing} data-testid="fact-provenance">
           <div style={styles.footTitle}>How it was made</div>
@@ -206,13 +213,6 @@ export function FactInspector({
               </Field>
             ) : null}
           </div>
-        </div>
-      ) : null}
-
-      {evidence ? (
-        <div style={styles.footing} data-testid="fact-evidence">
-          <div style={styles.footTitle}>Where it was read</div>
-          {evidence}
         </div>
       ) : null}
 
