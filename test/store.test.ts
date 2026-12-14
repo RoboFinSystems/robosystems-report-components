@@ -9,6 +9,38 @@ const RS = 'https://robosystems.ai/vocab/'
 const SKOS = 'http://www.w3.org/2004/02/skos/core#'
 
 describe('holon store adapter', () => {
+  it('names an element by the prefix the document declares for its namespace', async () => {
+    // A report read from a company's own document names its concepts in a
+    // namespace no table here can list; without the document's own prefix the
+    // inspector showed the bare local name and the namespace was lost.
+    const doc = {
+      '@context': {
+        acme: 'https://example.com/as-reported/acme#',
+        ifrs: 'http://xbrl.ifrs.org/taxonomy/',
+        prefLabel: `${SKOS}prefLabel`,
+      },
+      '@graph': [
+        { '@id': 'acme:SalesRevenue', '@type': `${RS}Element` },
+        { '@id': 'https://robosystems.ai/taxonomy/rs-gaap/v1/Assets', '@type': `${RS}Element` },
+        {
+          '@id': 'http://xbrl.ifrs.org/taxonomy/2024-03-27/ifrs-full#Assets',
+          '@type': `${RS}Element`,
+        },
+      ],
+    }
+    const { elements } = await parseJsonld(doc)
+    expect(elements['https://example.com/as-reported/acme#SalesRevenue'].qname).toBe(
+      'acme:SalesRevenue'
+    )
+    // The table still wins, and a declared parent path is not a prefix.
+    expect(elements['https://robosystems.ai/taxonomy/rs-gaap/v1/Assets'].qname).toBe(
+      'rs-gaap:Assets'
+    )
+    expect(elements['http://xbrl.ifrs.org/taxonomy/2024-03-27/ifrs-full#Assets'].qname).toBe(
+      'Assets'
+    )
+  })
+
   it('reads InformationBlock.structureId and Structure.order', async () => {
     const doc = {
       '@graph': [
