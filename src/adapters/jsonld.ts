@@ -14,9 +14,29 @@
 import type { JsonLdDocument } from 'jsonld'
 import jsonld from 'jsonld'
 import { Parser, Store } from 'n3'
+import type { DocumentPrefixes } from '../constants'
 import type { NormalizedReport } from '../model'
 import { parseStore } from './store'
 import type { ReportAdapter } from './types'
+
+/**
+ * The namespace prefixes the document's top-level `@context` declares: every
+ * term whose definition is an absolute IRI ending in `#` or `/`. Term aliases
+ * (`prefLabel: skos:prefLabel`) and typed term definitions are not namespaces.
+ */
+function declaredPrefixes(json: unknown): DocumentPrefixes {
+  const context = (json as { '@context'?: unknown } | null)?.['@context']
+  const maps = Array.isArray(context) ? context : [context]
+  const prefixes: [string, string][] = []
+  for (const map of maps) {
+    if (!map || typeof map !== 'object') continue
+    for (const [term, value] of Object.entries(map)) {
+      if (term.startsWith('@') || typeof value !== 'string') continue
+      if (/^https?:\/\/.+[#/]$/.test(value)) prefixes.push([term, value])
+    }
+  }
+  return prefixes
+}
 
 /** Parse a `holon.jsonld` document (string or parsed object) into the model. */
 export async function parseJsonld(doc: string | object): Promise<NormalizedReport> {
@@ -25,7 +45,7 @@ export async function parseJsonld(doc: string | object): Promise<NormalizedRepor
   // carries its graph label, so the holon's named graphs survive the expansion.
   const nquads = (await jsonld.toRDF(json, { format: 'application/n-quads' })) as string
   const store = new Store(new Parser({ format: 'application/n-quads' }).parse(nquads))
-  return parseStore(store)
+  return parseStore(store, { prefixes: declaredPrefixes(json) })
 }
 
 /** A `ReportAdapter` over an in-memory `holon.jsonld` document. */

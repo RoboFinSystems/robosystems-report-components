@@ -9,6 +9,7 @@
  * traversal. The only per-source code is how the store gets filled.
  */
 import { DataFactory, Store } from 'n3'
+import type { DocumentPrefixes } from '../constants'
 import { IRI, humanize, qname, stripRoleSuffix } from '../constants'
 import type {
   CalcAssociation,
@@ -100,7 +101,10 @@ function toNumber(raw: string | null): number | null {
 }
 
 /** Traverse a populated quad `Store` into the normalized report model. */
-export function parseStore(store: Store): NormalizedReport {
+export function parseStore(
+  store: Store,
+  { prefixes = [] }: { prefixes?: DocumentPrefixes } = {}
+): NormalizedReport {
   const { objects, firstValue, subjectsOfType } = makeReaders(store)
 
   // ── Elements ──
@@ -115,7 +119,7 @@ export function parseStore(store: Store): NormalizedReport {
     const prefLabel = firstValue(id, IRI.prefLabel)
     elements[id] = {
       id,
-      qname: qname(id),
+      qname: qname(id, prefixes),
       label: prefLabel ? stripRoleSuffix(prefLabel) : humanize(id),
       balance: balance === 'debit' || balance === 'credit' ? balance : null,
       periodType: periodType === 'instant' || periodType === 'duration' ? periodType : null,

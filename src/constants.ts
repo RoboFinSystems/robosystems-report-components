@@ -180,8 +180,22 @@ const PREFIXES: ReadonlyArray<readonly [string, string]> = [
  */
 const TENANT_TAXONOMY_RE = /^https:\/\/robosystems\.ai\/taxonomy\/([^/]+)\/([^/#]+)$/
 
-/** Compact a concept IRI to `prefix:Local` (e.g. `rs-gaap:Assets`). */
-export function qname(iri: string): string {
+/**
+ * Prefixes a document declares for itself (its JSON-LD `@context`), as
+ * `[prefix, namespace]` pairs. A report read from a company's own document
+ * names its concepts in a namespace only that document knows.
+ */
+export type DocumentPrefixes = ReadonlyArray<readonly [string, string]>
+
+/**
+ * Compact a concept IRI to `prefix:Local` (e.g. `rs-gaap:Assets`).
+ *
+ * The prefixes a document declares are consulted last, after the table and the
+ * tenant rule, and only where the namespace is the whole of the IRI up to its
+ * local name: a declared namespace that is merely a parent path of the IRI
+ * (a versioned taxonomy under its publisher's root) is no prefix for it.
+ */
+export function qname(iri: string, documentPrefixes: DocumentPrefixes = []): string {
   for (const [prefix, ns] of PREFIXES) {
     if (iri.startsWith(ns)) {
       return `${prefix}:${iri.slice(ns.length)}`
@@ -190,6 +204,11 @@ export function qname(iri: string): string {
   const tenant = TENANT_TAXONOMY_RE.exec(iri)
   if (tenant) {
     return `${tenant[1]}:${tenant[2]}`
+  }
+  for (const [prefix, ns] of documentPrefixes) {
+    if (!iri.startsWith(ns)) continue
+    const local = iri.slice(ns.length)
+    if (local && !/[/#]/.test(local)) return `${prefix}:${local}`
   }
   const slash = iri.lastIndexOf('/')
   const hash = iri.lastIndexOf('#')
