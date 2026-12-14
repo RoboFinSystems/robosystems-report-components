@@ -108,6 +108,27 @@ describe('FactInspector — how a figure was made', () => {
     expect(screen.getByTitle(HASH)).toBeTruthy()
   })
 
+  it('keeps a long source on one line, cut off, with the whole address in its title', () => {
+    // A source read from a document is its address with the page and box: far
+    // longer than the panel. Unbroken, it ran out of the panel's right edge.
+    const source =
+      'https://example.com/investors/library/results/2026/annual_financial_result.pdf#page=7&box=0.6733,0.1975,0.7325,0.2098'
+    const withSource = report()
+    withSource.facts[0].provenance = { ...withSource.facts[0].provenance!, source }
+    const table = buildPivots(withSource)[0]
+    const row = table.rows.find((r) => r.element.id === CASH)!
+    render(<FactInspector report={withSource} table={table} row={row} columnIndex={0} />)
+    const link = screen.getByTitle(source) as HTMLAnchorElement
+    expect(link.getAttribute('href')).toBe(source)
+    expect(link.style.whiteSpace).toBe('nowrap')
+    expect(link.style.overflow).toBe('hidden')
+    expect(link.style.textOverflow).toBe('ellipsis')
+    // The value column may shrink to the panel, so the cut has an edge to cut at.
+    expect((link.closest('div') as HTMLElement).style.gridTemplateColumns).toBe(
+      'auto minmax(0, 1fr)'
+    )
+  })
+
   it('shows nothing for a fact that says nothing', () => {
     const table = buildPivots(report())[0]
     const row = table.rows.find((r) => r.element.id === AR)!
