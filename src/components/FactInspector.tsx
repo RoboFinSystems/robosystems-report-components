@@ -70,13 +70,23 @@ const styles: Record<string, CSSProperties> = {
   },
   grid: {
     display: 'grid',
-    gridTemplateColumns: 'auto 1fr',
+    // minmax(0, …) lets the value column shrink to the panel: a bare `1fr` grows
+    // to its longest unbreakable value and pushes it out of the panel.
+    gridTemplateColumns: 'auto minmax(0, 1fr)',
     gap: '0.35rem 1rem',
     fontSize: '0.85rem',
     margin: '0.5rem 0',
   },
   key: { color: 'var(--rs-muted, #6b7280)' },
   mono: { fontFamily: 'var(--rs-font-mono, ui-monospace, monospace)' },
+  // A source is an address, often a long one: one line, cut off at the panel's
+  // edge, with the whole of it in the title.
+  source: {
+    display: 'block',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
   dims: { display: 'grid', gap: '0.15rem' },
   footing: {
     marginTop: '0.85rem',
@@ -197,11 +207,19 @@ export function FactInspector({
             {fact.provenance.source ? (
               <Field k="Source">
                 {isHttpIri(fact.provenance.source) ? (
-                  <a href={fact.provenance.source} target="_blank" rel="noreferrer">
+                  <a
+                    href={fact.provenance.source}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={fact.provenance.source}
+                    style={styles.source}
+                  >
                     {fact.provenance.source}
                   </a>
                 ) : (
-                  <span style={styles.mono}>{fact.provenance.source}</span>
+                  <span title={fact.provenance.source} style={{ ...styles.mono, ...styles.source }}>
+                    {fact.provenance.source}
+                  </span>
                 )}
               </Field>
             ) : null}
