@@ -1,5 +1,31 @@
 import { describe, expect, it } from 'vitest'
-import { currencySymbolFor, formatDateValue, formatValue, humanizeDuration } from '../src/format'
+import {
+  currencySymbolFor,
+  formatDateValue,
+  formatValue,
+  humanizeDuration,
+  symbolForUnit,
+} from '../src/format'
+
+describe('symbolForUnit', () => {
+  const unit = (measure: string, symbol: string | null = null) => ({
+    id: 'u',
+    measure,
+    label: measure,
+    symbol,
+  })
+
+  it('prints a plain decimal as money only when its unit is a currency', () => {
+    expect(symbolForUnit(unit('iso4217:EUR'), 'other')).toBe('€')
+    expect(symbolForUnit(unit('utr:MWh'), 'other')).toBe('')
+    expect(symbolForUnit(undefined, 'other')).toBe('')
+  })
+
+  it('keeps the dollar fallback for a monetary fact with no readable unit', () => {
+    expect(symbolForUnit(unit('iso4217:GBP', '£'), 'monetary')).toBe('£')
+    expect(symbolForUnit(undefined, 'monetary')).toBe('$')
+  })
+})
 
 describe('formatValue — numeric kinds', () => {
   it('scales a percent fact ×100 and suffixes % (0.10 → 10%)', () => {
@@ -13,6 +39,15 @@ describe('formatValue — numeric kinds', () => {
   it('renders a pure ratio as a plain decimal, never a percentage', () => {
     expect(formatValue(2.5, { numericKind: 'pure' })).toBe('2.5')
     expect(formatValue(0.1, { numericKind: 'pure' })).toBe('0.1')
+  })
+
+  it('keeps the places of a plain decimal, and its currency when it has one', () => {
+    const eps = { numericKind: 'other', symbol: '€', scaleFactor: 1e6 } as const
+    expect(formatValue(1.36, eps)).toBe('€1.36')
+    expect(formatValue(3.1, eps)).toBe('€3.10')
+    expect(formatValue(-0.04, eps)).toBe('€(0.04)')
+    expect(formatValue(12.5, { numericKind: 'other' })).toBe('12.5')
+    expect(formatValue(1234, { numericKind: 'other' })).toBe('1,234')
   })
 
   it('formats monetary values with the unit symbol and section scale', () => {

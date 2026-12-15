@@ -2,7 +2,7 @@
  * Pure formatting helpers shared by the projection and the components. No React
  * here, so the projection can depend on it without pulling in a renderer.
  */
-import type { ElementInfo, NumericKind, PeriodInfo } from './model'
+import type { ElementInfo, NumericKind, PeriodInfo, UnitInfo } from './model'
 
 /**
  * Accounting-style money: negatives in parentheses, no sign, an em-dash for
@@ -113,6 +113,16 @@ export function currencySymbolFor(measure: string | null | undefined): string | 
   return /^[A-Z]{3}$/.test(code) ? `${code} ` : null
 }
 
+/**
+ * The symbol a value is printed with. A monetary fact with no readable unit
+ * falls back to `$`. A plain decimal takes one only from an ISO currency, so a
+ * quantity (`utr:MWh`) is never printed as money.
+ */
+export function symbolForUnit(unit: UnitInfo | undefined, kind: NumericKind): string {
+  if (kind === 'other' && !/^iso4217:/i.test(unit?.measure ?? '')) return ''
+  return unit?.symbol ?? currencySymbolFor(unit?.measure) ?? '$'
+}
+
 export interface ValueFormat {
   /** Drives symbol, scaling opt-out, and decimal places. Defaults to `monetary`. */
   numericKind?: NumericKind
@@ -135,6 +145,7 @@ export interface ValueFormat {
  * (an EPS of 4.93 stays 4.93 under "in millions"). A `percent` fact stores a
  * decimal fraction, so it is scaled ×100 and suffixed with `%` (0.10 → 10%); a
  * `pure` fact is a bare ratio, shown as a plain decimal (no `%`).
+ * An `other` fact (a decimal item type) is never rescaled or rounded to a whole.
  */
 export function formatValue(value: number | null | undefined, fmt: ValueFormat = {}): string {
   if (value === null || value === undefined || Number.isNaN(value)) return '—'
@@ -152,13 +163,19 @@ export function formatValue(value: number | null | undefined, fmt: ValueFormat =
     maxFrac = 2
   } else if (kind === 'pure') {
     maxFrac = 4
+  } else if (kind === 'other') {
+    // A plain decimal keeps its places; one in a currency (an amount per share
+    // whose concept does not say so) reads as money: 3.1 → €3.10.
+    maxFrac = 4
+    if (fmt.symbol && !Number.isInteger(scaled)) minFrac = 2
   }
 
   const abs = Math.abs(scaled).toLocaleString('en-US', {
     minimumFractionDigits: minFrac,
     maximumFractionDigits: maxFrac,
   })
-  const symbol = kind === 'monetary' || kind === 'perShare' ? (fmt.symbol ?? '') : ''
+  const inCurrency = kind === 'monetary' || kind === 'perShare' || kind === 'other'
+  const symbol = inCurrency ? (fmt.symbol ?? '') : ''
   const suffix = kind === 'percent' ? '%' : ''
   return scaled < 0 ? `${symbol}(${abs}${suffix})` : `${symbol}${abs}${suffix}`
 }
