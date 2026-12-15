@@ -14,12 +14,12 @@
 import type { CSSProperties } from 'react'
 import { humanize, isExternalFactUrl } from '../constants'
 import {
-  currencySymbolFor,
   formatDate,
   formatDateValue,
   formatValue,
   humanizeDuration,
   numericKindOf,
+  symbolForUnit,
 } from '../format'
 import type { PivotRow, PivotTable, UnitInfo } from '../model'
 import { ExternalTextBlock, InlineTextBlock } from './ExternalTextBlock'
@@ -186,11 +186,6 @@ const styles: Record<string, CSSProperties> = {
     color: 'var(--rs-muted, #6b7280)',
     marginBottom: '0.5rem',
   },
-}
-
-/** The currency symbol for a cell's fact unit — never a hard-coded `$` for non-USD. */
-function cellSymbol(unit: UnitInfo | undefined): string {
-  return unit?.symbol ?? currencySymbolFor(unit?.measure) ?? '$'
 }
 
 /**
@@ -469,7 +464,7 @@ export function StatementTable({
                           ? '—'
                           : formatValue(shown, {
                               numericKind: kind,
-                              symbol: cellSymbol(unit),
+                              symbol: symbolForUnit(unit, kind),
                               scaleFactor: scale.factor,
                               fractionDigits: scale.fractionDigits,
                             })
@@ -487,7 +482,10 @@ export function StatementTable({
                             <span key={alt.id} style={styles.alternate}>
                               {formatValue(row.negated ? -alt.value : alt.value, {
                                 numericKind: kind,
-                                symbol: cellSymbol(alt.unit && units ? units[alt.unit] : undefined),
+                                symbol: symbolForUnit(
+                                  alt.unit && units ? units[alt.unit] : undefined,
+                                  kind
+                                ),
                                 scaleFactor: scale.factor,
                                 fractionDigits: scale.fractionDigits,
                               })}

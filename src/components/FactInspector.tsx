@@ -9,13 +9,13 @@
  */
 import type { CSSProperties, ReactNode } from 'react'
 import {
-  currencySymbolFor,
   formatPeriod,
   formatValue,
   humanizeDuration,
   numericKindOf,
+  symbolForUnit,
 } from '../format'
-import type { Fact, NormalizedReport, PivotRow, PivotTable, UnitInfo } from '../model'
+import type { Fact, NormalizedReport, PivotRow, PivotTable } from '../model'
 import { footCheck } from '../project'
 import { attributionWords, isHttpIri, provenanceWords, shortHash } from '../provenance'
 import { LineageWalk } from './LineageWalk'
@@ -116,10 +116,6 @@ function Field({ k, children }: { k: string; children: ReactNode }) {
   )
 }
 
-function symbolFor(unit: UnitInfo | undefined): string {
-  return unit?.symbol ?? currencySymbolFor(unit?.measure) ?? '$'
-}
-
 export function FactInspector({
   report,
   table,
@@ -138,7 +134,7 @@ export function FactInspector({
   const dims = fact?.dimensions ?? row.members
   const foot = footCheck(report, table, element.id, columnIndex)
   const evidence = fact && renderEvidence ? renderEvidence(fact) : null
-  const sym = symbolFor(unit)
+  const sym = symbolForUnit(unit, kind)
 
   return (
     <div style={styles.panel}>
