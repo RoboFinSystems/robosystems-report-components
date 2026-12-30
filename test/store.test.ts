@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseJsonld } from '../src/adapters/jsonld'
+import { symbolForUnit } from '../src/format'
 
 // A full-fidelity holon carries no semantic blockType; the adapter must match a
 // section to its structure by identity (rs:structure -> structureId) and order
@@ -125,6 +126,24 @@ describe('holon store adapter', () => {
     }
     const htmlModel = await parseJsonld(htmlDoc)
     expect(htmlModel.facts[0].contentType ?? null).toBeNull()
+  })
+
+  it.each([
+    ['compact', 'iso4217:EUR/xbrli:shares'],
+    ['an IRI', 'http://www.xbrl.org/2003/iso4217#EUR/xbrli:shares'],
+  ])('reads the currency of an amount per share (%s)', async (_, measure) => {
+    const { units } = await parseJsonld({
+      '@graph': [
+        {
+          '@id': 'http://ex/u',
+          '@type': `${RS}Unit`,
+          'http://www.xbrl.org/2003/instance#measure': measure,
+        },
+      ],
+    })
+    const unit = units['http://ex/u']
+    expect(unit).toMatchObject({ measure: 'iso4217:EUR/xbrli:shares', label: 'EUR/shares' })
+    expect(symbolForUnit(unit, 'perShare')).toBe('€')
   })
 
   it('reads Fact.dimensions from rs:dimension (with axis/member labels)', async () => {

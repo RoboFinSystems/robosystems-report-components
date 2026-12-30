@@ -27,6 +27,12 @@ describe('qname: a tenant extension namespace', () => {
     )
   })
 
+  it('names a concept of a yearly release by its taxonomy, without the year', () => {
+    const assets = 'http://fasb.org/us-gaap/2024#Assets'
+    expect(qname(assets)).toBe('us-gaap:Assets')
+    expect(qname(assets, [['us-gaap', 'http://fasb.org/us-gaap/2024#']])).toBe('us-gaap:Assets')
+  })
+
   it('leaves the framework namespaces to the table', () => {
     expect(qname(`${RSGAAP}Assets`)).toBe('rs-gaap:Assets')
     expect(qname('https://robosystems.ai/taxonomy/rs-gaap/disclosures/v1/Inventory')).toBe(
@@ -131,17 +137,19 @@ describe('footCheck: a child counted once', () => {
     expect(check?.ok).toBe(true)
   })
 
-  it('keeps the same parent-child arc on a second structure', async () => {
+  it("foots by the section's own arcs when a second structure repeats them", async () => {
     // The SEC adapter stamps every calc arc with its section id, so one concept
-    // presented on several sections legitimately repeats. Deduplication is per
-    // structure, so those stay distinct.
+    // presented on several sections legitimately repeats. Another section's arcs
+    // are not parts of this one's total.
     const report = await duplicatedArcs()
     report.calcAssociations = [
       { ...report.calcAssociations[0], structure: 'http://ex/st1' },
       { ...report.calcAssociations[0], structure: 'http://ex/st2' },
     ]
     const table = buildPivots(report)[0]
-    expect(footCheck(report, table, `${RSGAAP}InventoryNet`, 0)?.terms).toHaveLength(2)
+    const check = footCheck(report, table, `${RSGAAP}InventoryNet`, 0)
+    expect(check?.terms).toHaveLength(1)
+    expect(check?.ok).toBe(true)
   })
 })
 

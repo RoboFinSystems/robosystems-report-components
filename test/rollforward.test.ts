@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Fact, NormalizedReport } from '../src/model'
-import { buildPivots } from '../src/pivot'
+import { buildPivot, buildPivots, defaultPivotConfig, pivotDimensionsOn } from '../src/pivot'
 
 // The equity roll-forward shape: the SAME concept appears under two
 // presentation arcs — beginning balance (periodStartLabel, top of the network)
@@ -153,5 +153,48 @@ describe('roll-forward preferred-label bindings', () => {
     const table = buildPivots(report())[0]
     const keys = table.rows.map((r) => r.key)
     expect(new Set(keys).size).toBe(keys.length)
+  })
+
+  it('gives a member with only an opening balance a column in the member matrix', () => {
+    const AXIS = 'us-gaap:StatementEquityComponentsAxis'
+    const member = (name: string) => [
+      { axis: AXIS, member: name, axisLabel: 'Component', memberLabel: name, explicit: true },
+    ]
+    const model = report()
+    model.facts.push(
+      { ...fact('re-open', SE, 'i-open', 60), dimensions: member('Retained') },
+      { ...fact('re-close', SE, 'i-close', 110), dimensions: member('Retained') },
+      { ...fact('adj-open', SE, 'i-open', 7), dimensions: member('Adjustment') }
+    )
+    const under = (parent: string, child: string, order: number) => ({
+      parent,
+      child,
+      order,
+      role: null,
+      structure: 's',
+    })
+    model.presAssociations.push(
+      under(ABS, AXIS, 9),
+      under(AXIS, 'Retained', 1),
+      under(AXIS, 'Adjustment', 2)
+    )
+    const ib = model.informationBlocks[0]
+    const matrix = pivotDimensionsOn(defaultPivotConfig(model, ib), 'columns')
+    const table = buildPivot(model, ib, matrix)
+    const at = table.columns.findIndex((c) => c.members[0]?.memberLabel === 'Adjustment')
+    const beginning = table.rows.find((r) => r.label === 'Beginning balances')
+    expect(beginning?.cells[at]?.value).toBe(7)
+  })
+
+  it('keeps the opening date for a balance that has no beginning row', () => {
+    const NCI = 'us-gaap:RedeemableNoncontrollingInterest'
+    const model = report()
+    model.elements[NCI] = { ...model.elements[SE], id: NCI, qname: NCI, label: 'Redeemable NCI' }
+    model.presAssociations.push({ parent: ABS, child: NCI, order: 4, role: null, structure: 's' })
+    model.facts.push(fact('nci-open', NCI, 'i-open', 6), fact('nci-close', NCI, 'i-close', 9))
+    const table = buildPivots(model)[0]
+    expect(table.columns.map((c) => c.period?.end)).toEqual(['2025-01-26', '2026-01-25'])
+    const nci = table.rows.find((r) => r.element.id === NCI)
+    expect(nci?.cells.map((c) => c.value)).toEqual([6, 9])
   })
 })

@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import type { PivotTable } from '../src'
 import { detectReportFormat, parseReportDocument } from '../src/adapters/detect'
 import { isTaviDocument, parseTavi, type TaviDocument } from '../src/adapters/tavi'
+import { formatValue, symbolForUnit } from '../src/format'
 import { buildPivots, reportSections } from '../src/pivot'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -400,6 +401,38 @@ describe('tavi adapter — the model', () => {
       measure: 'iso4217:USD/xbrla:shares',
       label: 'USD/shares',
     })
+  })
+
+  it('finds the unit of a fact that names it by its measure', () => {
+    const doc = structuredClone(DOC)
+    const eps = doc.xbrlModel.facts.find((f) => f.name === 'rpt:f-7')!
+    eps.factDimensions['xbrl:unit'] = 'iso4217:EUR/xbrla:shares'
+    doc.xbrlModel.units[2].compositeUnitRepresentation = ['iso4217:EUR/xbrla:shares']
+    const report = parseTavi(doc)
+    const unit = report.units[report.facts.find((f) => f.id === 'rpt:f-7')!.unit!]
+    expect(unit).toMatchObject({ measure: 'iso4217:EUR/xbrla:shares', label: 'EUR/shares' })
+    expect(formatValue(4.93, { symbol: symbolForUnit(unit, 'perShare') })).toBe('€4.93')
+  })
+
+  it('reads a number with no stated decimals as exact', () => {
+    const byId = Object.fromEntries(r.facts.map((f) => [f.id, f]))
+    expect(byId['rpt:f-8'].decimals).toBe('INF')
+    expect(byId['rpt:f-10'].decimals).toBeNull()
+
+    // So the exact statement of a figure outranks its rounded twin.
+    const doc = structuredClone(DOC)
+    const facts = doc.xbrlModel.facts as unknown as {
+      name: string
+      factValues: Record<string, unknown>[]
+    }[]
+    const original = facts.find((f) => f.name === 'rpt:f-1')!
+    facts.push({
+      ...structuredClone(original),
+      name: 'rpt:f-1-exact',
+      factValues: [{ value: 1024 }],
+    })
+    const table = buildPivots(parseTavi(doc)).find((t) => t.kind === 'Statement')!
+    expect(rowCellAt(table, 'us-gaap:Assets', '2024-12-31')).toBe(1024)
   })
 
   it('reads numeric, string-numeric and text values', () => {

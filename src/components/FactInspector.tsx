@@ -132,7 +132,7 @@ export function FactInspector({
   const unit = fact?.unit ? report.units[fact.unit] : undefined
   const kind = numericKindOf(element)
   const dims = fact?.dimensions ?? row.members
-  const foot = footCheck(report, table, element.id, columnIndex)
+  const foot = footCheck(report, table, element.id, columnIndex, row)
   const evidence = fact && renderEvidence ? renderEvidence(fact) : null
   const sym = symbolForUnit(unit, kind)
 
@@ -234,29 +234,33 @@ export function FactInspector({
 
       {foot ? (
         <div style={styles.footing}>
-          <div style={styles.footTitle}>Calculation {foot.ok ? '✓ foots' : '⚠ does not foot'}</div>
+          <div style={styles.footTitle}>
+            {foot.ok
+              ? 'Calculation ✓ foots'
+              : foot.complete
+                ? 'Calculation ⚠ does not foot'
+                : 'Calculation · not every part is reported beside this total'}
+          </div>
           <div style={styles.equation}>
-            {foot.terms.map((term, i) => {
-              const op = i === 0 ? (term.weight < 0 ? '−' : '') : term.weight < 0 ? ' − ' : ' + '
-              return (
-                <span key={term.element.id} title={term.element.qname}>
-                  {op}
-                  {formatValue(term.value === null ? 0 : Math.abs(term.value), {
-                    numericKind: 'monetary',
-                    symbol: sym,
-                  })}
-                </span>
-              )
-            })}
+            {foot.terms
+              .filter((term) => term.value !== null)
+              .map((term, i) => {
+                const op = i === 0 ? (term.weight < 0 ? '−' : '') : term.weight < 0 ? ' − ' : ' + '
+                return (
+                  <span key={term.element.id} title={term.element.qname}>
+                    {op}
+                    {formatValue(term.value, { numericKind: kind, symbol: sym })}
+                  </span>
+                )
+              })}
             {' = '}
-            <strong>
-              {formatValue(foot.expected, { numericKind: 'monetary', symbol: sym })}
-            </strong>{' '}
+            <strong>{formatValue(foot.expected, { numericKind: kind, symbol: sym })}</strong>{' '}
             {foot.ok ? (
               <span style={{ color: 'var(--rs-success, #00875a)' }}>✓</span>
             ) : (
-              <span style={{ color: 'var(--rs-error, #dc2626)' }}>
-                ✗ (reported {formatValue(foot.actual, { numericKind: 'monetary', symbol: sym })})
+              <span style={{ color: foot.complete ? 'var(--rs-error, #dc2626)' : undefined }}>
+                {foot.complete ? '✗ ' : ''}(reported{' '}
+                {formatValue(foot.actual, { numericKind: kind, symbol: sym })})
               </span>
             )}
           </div>

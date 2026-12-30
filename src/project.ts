@@ -8,7 +8,9 @@
  * walk, the calculation-subtotal set, single-section slicing, and `footCheck`.
  */
 import { humanize, qname } from './constants'
-import type { CalcAssociation, ElementInfo, NormalizedReport, PivotTable } from './model'
+import { numericKindOf } from './format'
+import type { CalcAssociation, ElementInfo, NormalizedReport, PivotRow, PivotTable } from './model'
+import { roundingOf } from './precision'
 
 interface OrderEntry {
   order: number
@@ -111,70 +113,112 @@ export interface FootCheck {
   element: ElementInfo
   columnIndex: number
   terms: FootTerm[]
-  /** Σ child·weight over the present terms, or null if none are present. */
+  /** Σ child·weight over the present terms. */
   expected: number | null
   /** The subtotal's own reported value in this column. */
   actual: number | null
   ok: boolean
+  /** Whether every part has a figure here. A sum with one missing is no verdict on the total. */
+  complete: boolean
 }
 
 /**
  * Foot a subtotal live: sum its calculation children (× weight) and compare to
  * its reported value, e.g. `13,550 + 900 = 14,450 ✓`. Returns `null` when the
- * element is not a calculation parent (nothing to foot). Values are read from the
- * consolidated (undimensioned) row for each concept.
+ * section's own calculation has no such total, or none of the total's parts is in
+ * the table: there is nothing to foot.
+ *
+ * Values are read at `row`'s own breakdown, so a member's total foots against the
+ * same member's parts; without `row`, at the consolidated (undimensioned) rows.
+ * Each figure is rounded on its own, so the sum may be off by what the rounding
+ * of the total and of its parts allows.
  */
 export function footCheck(
   model: NormalizedReport,
   table: PivotTable,
   elementId: string,
-  columnIndex: number
+  columnIndex: number,
+  row?: PivotRow
 ): FootCheck | null {
-  // One arc per (structure, child). A summation cannot legitimately name the
-  // same child twice on one ELR, and a producer that emits the arc twice would
-  // otherwise count the child twice and report the subtotal as off by exactly
-  // that child (robosystems #1395: a disclosure's arcs reached the bundle from
-  // two paths, so its note footed to 2x its reported total). Deduplication is
-  // per structure, so the SEC adapter's per-section arcs — the same
-  // parent -> child presented on several sections — are untouched.
-  const kids: CalcAssociation[] = []
-  const seen = new Set<string>()
+  const parts = new Map<string, Map<string, CalcAssociation>>()
   for (const a of model.calcAssociations) {
     if (a.parent !== elementId) continue
-    const key = `${a.structure ?? ''}\u0000${a.child}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    kids.push(a)
+    const network = a.structure ?? `role:${a.role ?? ''}`
+    let arcs = parts.get(network)
+    if (!arcs) parts.set(network, (arcs = new Map()))
+    // One arc per child: a producer that emits an arc twice would count it twice.
+    if (!arcs.has(a.child)) arcs.set(a.child, a)
   }
-  if (!kids.length) return null
+  if (!parts.size) return null
 
-  const valueOf = (id: string): number | null => {
-    const row = table.rows.find((r) => r.element.id === id && r.members.length === 0)
-    return row ? (row.cells[columnIndex]?.value ?? null) : null
+  const breakdown = (r: PivotRow): string =>
+    r.members
+      .map((m) => `${m.axis}=${m.member ?? m.typedValue ?? ''}`)
+      .sort()
+      .join('|')
+  const at = row ? breakdown(row) : ''
+  const cellsOf = (id: string): PivotRow['cells'] =>
+    table.rows
+      .filter((r) => r.element.id === id && breakdown(r) === at)
+      .map((r) => r.cells[columnIndex])
+      .filter((c) => c !== undefined && c.value !== null)
+  const total = (row ? row.cells[columnIndex] : cellsOf(elementId)[0]) ?? null
+  // A roll-forward prints an opening and a closing balance in one column: a part
+  // counts only where it is dated as the total is.
+  const datesOf = (cell: PivotRow['cells'][number] | null): string | null => {
+    const period = cell?.fact ? model.periods[cell.fact.period] : undefined
+    return period ? `${period.startDate ?? ''}/${period.end}` : null
   }
+  const dated = datesOf(total)
+  const partOf = (id: string): PivotRow['cells'][number] | null =>
+    cellsOf(id).find((c) => datesOf(c) === dated) ?? null
 
-  const terms: FootTerm[] = kids
-    .slice()
+  // Each network states the total one way (by line, by product, by maturity), so
+  // the parts of two are never added together. The section's own network speaks for
+  // it; failing that, one the report attaches to no section, the fullest here.
+  const { ib } = table
+  const section =
+    ib.structureId ?? model.structures.find((s) => s.blockType === ib.blockType)?.id ?? null
+  const presented = new Set(model.presAssociations.map((a) => a.structure))
+  const partsHere = (arcs: Map<string, CalcAssociation>): number =>
+    [...arcs.keys()].filter((id) => partOf(id) !== null).length
+  const kids =
+    (section !== null ? parts.get(section) : undefined) ??
+    [...parts]
+      .filter(([network]) => !presented.has(network))
+      .map(([, arcs]) => arcs)
+      .sort((a, b) => partsHere(b) - partsHere(a))[0]
+  if (!kids) return null
+
+  const element = model.elements[elementId] ?? fallbackElement(elementId)
+  // Half a cent for money that states no rounding; else only floating-point noise.
+  let allowed = numericKindOf(element) === 'monetary' ? 0.005 : 1e-9
+  allowed += roundingOf(total?.fact ?? null)
+  const terms: FootTerm[] = [...kids.values()]
     .sort((a, b) => a.order - b.order)
-    .map((a) => ({
-      element: model.elements[a.child] ?? fallbackElement(a.child),
-      weight: a.weight,
-      value: valueOf(a.child),
-    }))
+    .map((a) => {
+      const cell = partOf(a.child)
+      allowed += Math.abs(a.weight) * roundingOf(cell?.fact ?? null)
+      return {
+        element: model.elements[a.child] ?? fallbackElement(a.child),
+        weight: a.weight,
+        value: cell?.value ?? null,
+      }
+    })
 
   const present = terms.filter((t) => t.value !== null)
-  const expected = present.length
-    ? present.reduce((sum, t) => sum + (t.value as number) * t.weight, 0)
-    : null
-  const actual = valueOf(elementId)
-  const ok = expected !== null && actual !== null && Math.abs(expected - actual) < 0.005
+  if (!present.length) return null
+  const expected = present.reduce((sum, t) => sum + (t.value as number) * t.weight, 0)
+  const actual = total?.value ?? null
+  const ok = actual !== null && Math.abs(expected - actual) <= allowed
 
   return {
-    element: model.elements[elementId] ?? fallbackElement(elementId),
+    element,
     columnIndex,
     terms,
     expected,
     actual,
     ok,
+    complete: present.length === terms.length,
   }
 }

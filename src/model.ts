@@ -149,6 +149,7 @@ export interface Fact {
    * the adapter sets a single `factSet` (e.g. the SEC adapter re-keys per section). */
   factSets?: string[]
   value: number | null
+  /** Places the value is accurate to: `-6` for millions, `INF` when exact, null when unstated. */
   decimals: string | null
   /**
    * Raw string value for non-numeric facts (e.g. a Cover Page's entity name,

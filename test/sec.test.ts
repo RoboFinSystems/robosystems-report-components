@@ -430,6 +430,22 @@ describe('projection — multiple structures sharing a block type', () => {
   })
 })
 
+describe('fetchSecSection — units', () => {
+  it('keeps both sides of an amount per share', async () => {
+    const section = shell.sections.find((x) => x.canonicalType === 'balance_sheet')!
+    const [first, ...rest] = bsUnits
+    const perShare = { ...first, unit: 'iso4217:EUR/xbrli:shares' }
+    const query: SecQuery = async (cypher, params) =>
+      cypher.includes('FACT_HAS_UNIT') ? [perShare, ...rest] : stubQuery(cypher, params)
+    const { units } = await fetchSecSection(query, shell, section)
+    expect(units['iso4217:EUR/xbrli:shares']).toMatchObject({
+      measure: 'iso4217:EUR/xbrli:shares',
+      label: 'EUR/shares',
+      symbol: '€',
+    })
+  })
+})
+
 describe('mergeSecSections — whole-report reconstruction', () => {
   it('concatenates single-section reports into one model', async () => {
     const bsSection = shell.sections.find(

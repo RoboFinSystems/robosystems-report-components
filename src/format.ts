@@ -107,20 +107,35 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
  */
 export function currencySymbolFor(measure: string | null | undefined): string | null {
   if (!measure) return null
-  const code = (measure.includes(':') ? measure.split(':').pop()! : measure).toUpperCase()
+  // An amount per something (`iso4217:EUR/xbrli:shares`) is in the currency
+  // before the slash.
+  const code = (measure.split('/')[0].split(':').pop() ?? '').toUpperCase()
   if (CURRENCY_SYMBOLS[code]) return CURRENCY_SYMBOLS[code]
   // A currency-shaped code (3 letters) we don't have a glyph for → code prefix.
   return /^[A-Z]{3}$/.test(code) ? `${code} ` : null
 }
 
 /**
- * The symbol a value is printed with. A monetary fact with no readable unit
- * falls back to `$`. A plain decimal takes one only from an ISO currency, so a
+ * The symbol a value is printed with. A fact that states no unit falls back to
+ * `$`; one whose unit is not a currency we can read takes none, never a wrong
+ * dollar sign. A plain decimal takes one only from an ISO currency, so a
  * quantity (`utr:MWh`) is never printed as money.
  */
 export function symbolForUnit(unit: UnitInfo | undefined, kind: NumericKind): string {
   if (kind === 'other' && !/^iso4217:/i.test(unit?.measure ?? '')) return ''
-  return unit?.symbol ?? currencySymbolFor(unit?.measure) ?? '$'
+  if (!unit) return '$'
+  return unit.symbol ?? currencySymbolFor(unit.measure) ?? ''
+}
+
+/** Most decimal places a stated figure carries; a value with more was computed. */
+const MAX_STATED_PLACES = 10
+
+/** The decimal places a number is written with, or null when it was never written out. */
+function statedPlaces(value: number): number | null {
+  for (let places = 0; places <= MAX_STATED_PLACES; places++) {
+    if (Number(value.toFixed(places)) === value) return places
+  }
+  return null
 }
 
 export interface ValueFormat {
@@ -145,13 +160,19 @@ export interface ValueFormat {
  * (an EPS of 4.93 stays 4.93 under "in millions"). A `percent` fact stores a
  * decimal fraction, so it is scaled ×100 and suffixed with `%` (0.10 → 10%); a
  * `pure` fact is a bare ratio, shown as a plain decimal (no `%`).
- * An `other` fact (a decimal item type) is never rescaled or rounded to a whole.
+ * An `other` fact (a decimal item type) is never rescaled.
+ *
+ * Every kind but `monetary` keeps the places the figure states (a par value of
+ * 0.00001, a 3.625% coupon); the places below are the fewest shown, and the most
+ * only for a computed value with no end of digits. A monetary value follows the
+ * section's scale, except that a figure is never printed as 0 unless it is 0.
  */
 export function formatValue(value: number | null | undefined, fmt: ValueFormat = {}): string {
   if (value === null || value === undefined || Number.isNaN(value)) return '—'
   const kind = fmt.numericKind ?? 'monetary'
   const scale = kind === 'monetary' ? (fmt.scaleFactor ?? 1) : 1
-  const scaled = kind === 'percent' ? value * 100 : value / scale
+  // ×100 leaves binary noise (0.03625 → 3.6249999999999996); 15 digits are exact.
+  const scaled = kind === 'percent' ? Number((value * 100).toPrecision(15)) : value / scale
 
   let minFrac = 0
   let maxFrac = 0
@@ -164,10 +185,17 @@ export function formatValue(value: number | null | undefined, fmt: ValueFormat =
   } else if (kind === 'pure') {
     maxFrac = 4
   } else if (kind === 'other') {
-    // A plain decimal keeps its places; one in a currency (an amount per share
-    // whose concept does not say so) reads as money: 3.1 → €3.10.
+    // One in a currency (an amount per share whose concept does not say so)
+    // reads as money: 3.1 → €3.10.
     maxFrac = 4
     if (fmt.symbol && !Number.isInteger(scaled)) minFrac = 2
+  }
+
+  if (kind !== 'monetary') {
+    maxFrac = Math.max(maxFrac, statedPlaces(scaled) ?? 0)
+  } else if (value !== 0 && Number(scaled.toFixed(maxFrac)) === 0) {
+    // Its first two digits: 5,000 in millions is 0.005, not 0.
+    maxFrac = Math.min(20, 1 - Math.floor(Math.log10(Math.abs(scaled))))
   }
 
   const abs = Math.abs(scaled).toLocaleString('en-US', {

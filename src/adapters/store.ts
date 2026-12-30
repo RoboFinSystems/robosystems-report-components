@@ -10,7 +10,7 @@
  */
 import { DataFactory, Store } from 'n3'
 import type { DocumentPrefixes } from '../constants'
-import { IRI, humanize, qname, stripRoleSuffix } from '../constants'
+import { IRI, humanize, measureOf, qname, stripRoleSuffix, unitLabelOf } from '../constants'
 import type {
   CalcAssociation,
   DimensionQualifier,
@@ -153,11 +153,11 @@ export function parseStore(
   const units: Record<string, UnitInfo> = {}
   for (const id of subjectsOfType(IRI.Unit)) {
     const measureTerm = objects(id, IRI.measure)[0]
-    const measure = measureTerm ? qname(measureTerm.value) : 'unknown'
+    const measure = measureTerm ? measureOf(measureTerm.value) : 'unknown'
     units[id] = {
       id,
       measure,
-      label: measure.includes(':') ? (measure.split(':').pop() as string) : measure,
+      label: unitLabelOf(measure),
     }
   }
 
