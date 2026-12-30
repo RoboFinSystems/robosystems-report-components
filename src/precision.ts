@@ -3,7 +3,7 @@ import type { Fact } from './model'
 
 /** `decimals` as a number: `INF` is exact, an unstated precision below every stated one. */
 export function precisionOf(decimals: string | null): number {
-  if (decimals === null) return -Infinity
+  if (!decimals?.trim()) return -Infinity
   if (decimals.trim().toUpperCase() === 'INF') return Infinity
   const places = Number(decimals)
   return Number.isNaN(places) ? -Infinity : places

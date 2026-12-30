@@ -162,6 +162,10 @@ describe('a figure stated twice', () => {
     ['exact first', () => [exact(), rounded()]],
     ['exact last', () => [rounded(), exact()]],
     ['INF first', () => [fact('Revenues', YEAR, 4_913_421_000, { decimals: 'INF' }), rounded()]],
+    [
+      'blank decimals last',
+      () => [exact(), fact('Revenues', YEAR, 4_913_400_000, { decimals: '' })],
+    ],
   ])('shows the more precise statement (%s)', (_, facts) => {
     const table = tableOf(report(facts()))
     expect(rowOf(table, 'Revenues').cells[0].value).toBe(4_913_421_000)
