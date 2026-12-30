@@ -190,16 +190,19 @@ export type DocumentPrefixes = ReadonlyArray<readonly [string, string]>
 /**
  * Compact a concept IRI to `prefix:Local` (e.g. `rs-gaap:Assets`).
  *
- * The prefixes a document declares are consulted last, after the table and the
- * tenant rule, and only where the namespace is the whole of the IRI up to its
- * local name: a declared namespace that is merely a parent path of the IRI
- * (a versioned taxonomy under its publisher's root) is no prefix for it.
+ * A namespace names an IRI only when it is the whole of it up to the local name:
+ * the table's own entries first, then the tenant rule, then the prefixes the
+ * document declares. A table entry that is merely a parent path (a taxonomy's
+ * root, over the namespace of one year's release) comes after all of those, and
+ * the release year is no part of the name: `us-gaap:Assets`, whatever the year.
  */
 export function qname(iri: string, documentPrefixes: DocumentPrefixes = []): string {
+  let underParent: string | null = null
   for (const [prefix, ns] of PREFIXES) {
-    if (iri.startsWith(ns)) {
-      return `${prefix}:${iri.slice(ns.length)}`
-    }
+    if (!iri.startsWith(ns)) continue
+    const local = iri.slice(ns.length)
+    if (!/[/#]/.test(local)) return `${prefix}:${local}`
+    underParent ??= `${prefix}:${local.replace(/^\d{4}(?:-\d{2}-\d{2})?[/#]/, '')}`
   }
   const tenant = TENANT_TAXONOMY_RE.exec(iri)
   if (tenant) {
@@ -210,6 +213,7 @@ export function qname(iri: string, documentPrefixes: DocumentPrefixes = []): str
     const local = iri.slice(ns.length)
     if (local && !/[/#]/.test(local)) return `${prefix}:${local}`
   }
+  if (underParent) return underParent
   const slash = iri.lastIndexOf('/')
   const hash = iri.lastIndexOf('#')
   return iri.slice(Math.max(slash, hash) + 1)
@@ -268,4 +272,23 @@ export const BLOCK_TITLES: Record<string, string> = {
   income_statement: 'Income Statement',
   cash_flow_statement: 'Cash Flow Statement',
   equity_statement: 'Statement of Changes in Equity',
+}
+
+/**
+ * A unit's measure in compact form. A measure written as an IRI is compacted like
+ * any other; one already compact (`iso4217:USD/xbrli:shares`) keeps both its sides.
+ */
+export function measureOf(value: string): string {
+  return value.includes('://') ? qname(value) : value
+}
+
+/**
+ * A unit's name for display, from its compacted measure: the local part of each
+ * side (`iso4217:EUR/xbrli:shares` → `EUR/shares`).
+ */
+export function unitLabelOf(measure: string): string {
+  return measure
+    .split('/')
+    .map((part) => part.split(':').pop() ?? part)
+    .join('/')
 }

@@ -25,6 +25,38 @@ describe('symbolForUnit', () => {
     expect(symbolForUnit(unit('iso4217:GBP', '£'), 'monetary')).toBe('£')
     expect(symbolForUnit(undefined, 'monetary')).toBe('$')
   })
+
+  it('reads the currency of an amount per share, and never guesses dollars', () => {
+    expect(symbolForUnit(unit('iso4217:EUR/xbrli:shares'), 'perShare')).toBe('€')
+    expect(symbolForUnit(unit('iso4217:USD/xbrli:shares'), 'perShare')).toBe('$')
+    expect(symbolForUnit(unit('iso4217:CHF/xbrli:shares'), 'perShare')).toBe(
+      currencySymbolFor('iso4217:CHF')
+    )
+    expect(symbolForUnit(unit('acme:points'), 'monetary')).toBe('')
+  })
+})
+
+describe('formatValue — the places a figure states', () => {
+  it('keeps them for every kind that is never rescaled', () => {
+    expect(formatValue(0.001, { numericKind: 'perShare', symbol: '$' })).toBe('$0.001')
+    expect(formatValue(0.00001, { numericKind: 'perShare', symbol: '$' })).toBe('$0.00001')
+    expect(formatValue(0.03625, { numericKind: 'percent' })).toBe('3.625%')
+    expect(formatValue(13.7255, { numericKind: 'shares' })).toBe('13.7255')
+    expect(formatValue(0.0137255, { numericKind: 'pure' })).toBe('0.0137255')
+    expect(formatValue(0.1234567, { numericKind: 'other' })).toBe('0.1234567')
+  })
+
+  it('still rounds a computed value that has no end of digits', () => {
+    expect(formatValue(1 / 3, { numericKind: 'perShare', symbol: '$' })).toBe('$0.33')
+    expect(formatValue(2 / 3, { numericKind: 'pure' })).toBe('0.6667')
+  })
+
+  it('never prints a figure as 0 unless it is 0', () => {
+    const millions = { numericKind: 'monetary', symbol: '$', scaleFactor: 1e6 } as const
+    expect(formatValue(5_000, millions)).toBe('$0.005')
+    expect(formatValue(-320_000, millions)).toBe('$(0.32)')
+    expect(formatValue(0, millions)).toBe('$0')
+  })
 })
 
 describe('formatValue — numeric kinds', () => {

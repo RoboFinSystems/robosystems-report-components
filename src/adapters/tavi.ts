@@ -21,7 +21,7 @@
  * 2024-12-31), older emitters wrote inclusive dates; both land as the same
  * `PeriodInfo`.
  */
-import { humanize, stripRoleSuffix } from '../constants'
+import { humanize, stripRoleSuffix, unitLabelOf } from '../constants'
 import type {
   BalanceType,
   CalcAssociation,
@@ -38,6 +38,7 @@ import type {
   StructureInfo,
   UnitInfo,
 } from '../model'
+import { morePrecise } from '../precision'
 import { parseStructureName } from '../sections'
 import { readProvenance } from './store'
 import type { ReportAdapter } from './types'
@@ -265,19 +266,6 @@ function periodOf(literal: string): PeriodInfo {
   return { id: literal, type: 'duration', instant: null, startDate, endDate, end: endDate }
 }
 
-/** Whether `a` states a value more precisely than `b` (`INF` is exact). */
-function morePrecise(a: string | null, b: string | null): boolean {
-  const rank = (d: string | null): number =>
-    d === null
-      ? -Infinity
-      : d === 'INF'
-        ? Infinity
-        : Number.isNaN(Number(d))
-          ? -Infinity
-          : Number(d)
-  return rank(a) > rank(b)
-}
-
 function datePart(value: string): string {
   return value.slice(0, 10)
 }
@@ -380,10 +368,10 @@ export function parseTavi(doc: string | object): NormalizedReport {
     units[u.name] = {
       id: u.name,
       measure,
-      label: measure.includes('/')
-        ? measure.split('/').map(localName).join('/')
-        : localName(measure),
+      label: unitLabelOf(measure),
     }
+    // A fact names a composite unit by its measure, not by the unit's name.
+    units[measure] ??= { ...units[u.name], id: measure }
   }
 
   // ── Sections: one per presentation network, titled by its group's definition ──
@@ -519,7 +507,10 @@ export function parseTavi(doc: string | object): NormalizedReport {
         ? String(decimalsRaw)
         : typeof decimalsRaw === 'string'
           ? decimalsRaw
-          : null
+          : // Tavi leaves `decimals` out of a number stated exactly.
+            value !== null
+            ? 'INF'
+            : null
 
     const dimensions: DimensionQualifier[] = []
     for (const [axis, member] of Object.entries(dims)) {

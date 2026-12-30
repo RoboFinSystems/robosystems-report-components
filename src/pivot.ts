@@ -39,6 +39,7 @@ import type {
   Scale,
   StructureInfo,
 } from './model'
+import { morePrecise, precisionOf } from './precision'
 import { calcSubtotals } from './project'
 import type { SectionKind } from './sections'
 
@@ -319,8 +320,13 @@ function restatesTitle(label: string, title: string): boolean {
 /**
  * Derive the default pivot for a section from the aspects its facts actually
  * carry: concept on rows, period on columns, entity a slicer, and each dimension
- * axis on columns when it has more than one member (a real breakdown) or a slicer
+ * axis on rows when it has more than one member (a real breakdown) or a slicer
  * when it has just one (diced to a single member, e.g. `Consolidated [Domain]`).
+ *
+ * A slicer names its member over the whole table, so a one-member axis is one only
+ * where every figure carries it. Where the section also reports figures without the
+ * member, the axis goes to rows: a reported total is never hidden by the member nor
+ * shown under its name, and the member has a row of its own.
  */
 export function defaultPivotConfig(model: NormalizedReport, ib: InformationBlock): PivotConfig {
   const facts = sectionFacts(model, ib)
@@ -344,13 +350,24 @@ export function defaultPivotConfig(model: NormalizedReport, ib: InformationBlock
   }
   const axes = [...membersByAxis.keys()].sort()
   const memberAxes = axes.filter((a) => (membersByAxis.get(a)?.size ?? 0) > 1)
-  const slicerAxes = axes.filter((a) => (membersByAxis.get(a)?.size ?? 0) <= 1)
+  const loneAxes = axes.filter((a) => (membersByAxis.get(a)?.size ?? 0) <= 1)
+  const listAxis = listAxisOf(facts, scope)
+  const figures = facts.filter(
+    (f) =>
+      (f.value !== null || !!f.textValue) &&
+      (f.dimensions ?? []).every((d) => dimensionInScope(scope, d))
+  )
+  const carriedByAll = (axis: string): boolean =>
+    figures.every((f) => (f.dimensions ?? []).some((d) => d.axis === axis))
+  const slicerAxes = loneAxes.filter(carriedByAll)
+  // Innermost, so a member's row sits with the figure it is a part of.
+  const heldAxes = loneAxes.filter((a) => !slicerAxes.includes(a))
 
   // Dimensions default to *rows* (nested under the concept): financial statements
   // are tall, not wide, so member breakdowns stack more legibly than they spread
   // across columns. `pivotDimensionsOn` flips them to columns for the matrix view.
   const statement: PivotConfig = {
-    rows: ['concept', ...memberAxes.map(dimKey)],
+    rows: ['concept', ...[...memberAxes, ...heldAxes].map(dimKey)],
     columns: ['period'],
     slicers: [...(hasEntity ? (['entity'] as AspectKey[]) : []), ...slicerAxes.map(dimKey)],
     scale: 'auto',
@@ -360,12 +377,14 @@ export function defaultPivotConfig(model: NormalizedReport, ib: InformationBlock
   // A schedule — one member per holding, a handful of concepts reported of each — is a
   // list, not a statement: nested under concepts it repeats every holding once
   // per concept, and across columns it runs to thousands of them.
-  const listAxis = listAxisOf(facts, scope)
   if (!listAxis) return statement
   // The other axes group the list, the one with fewest members outermost.
   const arity = (a: string): number => membersByAxis.get(a)?.size ?? 0
   const groups = memberAxes.filter((a) => a !== listAxis).sort((a, b) => arity(a) - arity(b))
-  return pivotAsList({ ...statement, rows: ['concept', ...groups.map(dimKey)] }, listAxis)
+  return pivotAsList(
+    { ...statement, rows: ['concept', ...[...groups, ...heldAxes].map(dimKey)] },
+    listAxis
+  )
 }
 
 /** Fewest members an axis must carry before its section reads as a list. */
@@ -490,7 +509,17 @@ function pruneSparsePeriods(
   const max = Math.max(0, ...periods.map(density))
   if (max < 5) return periods
   const threshold = Math.max(2, max * PERIOD_DENSITY_FRACTION)
-  return periods.filter((p) => density(p) >= threshold)
+  const kept = periods.filter((p) => density(p) >= threshold)
+  // A balance date is folded into a duration ending on it. When that duration
+  // goes and no other one ends that day, a date dense enough by its own balances
+  // keeps a column of its own.
+  const ends = new Set(kept.map((p) => p.end))
+  const balances = new Map<string, PeriodInfo>()
+  for (const f of facts) {
+    const p = model.periods[f.period]
+    if (p?.type === 'instant' && !ends.has(p.end) && density(p) >= threshold) balances.set(p.end, p)
+  }
+  return balances.size ? [...kept, ...balances.values()].sort(comparePeriods) : kept
 }
 
 /**
@@ -513,6 +542,12 @@ function columnPeriodKeys(period: PeriodInfo | null): string[] {
   if (!period) return ['']
   const key = periodKey(period)
   return key === period.end ? [key] : [key, period.end]
+}
+
+/** The dates of the balance a duration opens with, in the order to try them. */
+function openingKeys(period: PeriodInfo | null): string[] {
+  const start = period?.startDate
+  return start ? [isoDayBefore(start), start] : []
 }
 
 /** Days a duration covers; 0 for an instant or a duration without a start. */
@@ -603,7 +638,8 @@ interface MemberCombo {
  * the grid is regular (a member absent in one period shows an empty cell rather
  * than a ragged set). `domainLast` places the domain total (the consolidated,
  * memberless combo) after its members — a trailing "Total" column, or on rows the
- * concept's summing total below its member breakdown.
+ * concept's summing total below its member breakdown. The one member of an axis is
+ * no breakdown that sums to the total: it always follows the total it is part of.
  */
 function memberCombos(
   facts: Fact[],
@@ -632,7 +668,7 @@ function memberCombos(
       })
     if (hasDomain) {
       const domain = { key: DOMAIN, qual: null }
-      if (domainLast) members.push(domain)
+      if (domainLast && members.length > 1) members.push(domain)
       else members.unshift(domain)
     }
     return { axis, members }
@@ -711,9 +747,10 @@ const SCALE_FACTOR: Record<Exclude<Scale, 'auto'>, { factor: number; label: stri
 
 /**
  * Resolve the section's display scale. `auto` picks the most common rounding
- * (`decimals`) among monetary facts — `-6` → millions, `-3..-5` → thousands — and
- * captions it, noting the per-share exception when the section also has EPS or
- * share-count facts (which are never rescaled).
+ * (`decimals`) among monetary facts — `-6` → millions, `-3..-5` → thousands, and
+ * no scale where most state whole units or finer — and captions it, noting the
+ * per-share exception when the section also has EPS or share-count facts (which
+ * are never rescaled).
  */
 function resolveScale(facts: Fact[], model: NormalizedReport, requested: Scale): ResolvedScale {
   const kindOf = (id: string): string => numericKindOf(elementOf(model, id))
@@ -727,12 +764,15 @@ function resolveScale(facts: Fact[], model: NormalizedReport, requested: Scale):
     const decimalsCount = new Map<number, number>()
     let whole = 0
     let finer = 0
+    let exact = 0
     for (const f of facts) {
       if (f.value === null || kindOf(f.element) !== 'monetary') continue
-      const d = f.decimals === null || f.decimals === 'INF' ? NaN : Number(f.decimals)
-      if (Number.isNaN(d) || d > 0) finer++
+      const d = precisionOf(f.decimals)
+      if (d === -Infinity || d > 0) finer++
       else if (d === 0) whole++
-      if (Number.isNaN(d) || d >= 0) continue
+      // A zero reads the same at any scale, and an unstated precision says nothing.
+      if (d >= 0 && f.value !== 0) exact++
+      if (d === -Infinity || d >= 0) continue
       decimalsCount.set(d, (decimalsCount.get(d) ?? 0) + 1)
     }
     let dominant = 0
@@ -743,6 +783,7 @@ function resolveScale(facts: Fact[], model: NormalizedReport, requested: Scale):
         dominant = d
       }
     }
+    if (exact > best) dominant = 0
     if (dominant <= -9) ({ factor, label } = SCALE_FACTOR.billions)
     else if (dominant <= -4) ({ factor, label } = SCALE_FACTOR.millions)
     else if (dominant <= -3) ({ factor, label } = SCALE_FACTOR.thousands)
@@ -791,7 +832,8 @@ class CellIndex {
    * File `fact` under `key`. A fact with a different dimensional coordinate
    * from the cell's current one is a more specific slice and replaces it (the
    * caller inserts in ascending specificity); one at the same coordinate in
-   * another unit joins it.
+   * another unit joins it. A figure stated twice, once exactly and once rounded,
+   * keeps the more precise statement, whichever the document gives last.
    */
   put(key: string, fact: Fact): void {
     const held = this.cells.get(key)
@@ -800,8 +842,8 @@ class CellIndex {
       return
     }
     const same = held.findIndex((f) => f.unit === fact.unit)
-    if (same >= 0) held[same] = fact
-    else held.push(fact)
+    if (same < 0) held.push(fact)
+    else if (!morePrecise(held[same].decimals, fact.decimals)) held[same] = fact
     held.sort(
       (a, b) =>
         (this.unitUse.get(b.unit ?? '') ?? 0) - (this.unitUse.get(a.unit ?? '') ?? 0) ||
@@ -933,18 +975,24 @@ export function buildPivot(
     periods = pruneSparsePeriods(model, tableFacts, periods)
   }
   // A roll-forward's opening instants render as beginning-balance rows *inside*
-  // the duration columns (periodStart binding below); a standalone column for
-  // the same instant would duplicate that data, so drop it.
-  const hasRollForward = [...tree.childrenOf.values()].some((arcs) =>
-    arcs.some((a) => a.binding !== null)
-  )
-  if (periodOnColumns && hasRollForward) {
-    const startKeys = new Set(
-      periods
-        .filter((p) => p.type === 'duration' && p.startDate)
-        .flatMap((p) => [isoDayBefore(p.startDate as string), p.startDate as string])
+  // the duration columns (periodStart binding below); a standalone column for the
+  // same instant would only repeat them. It stays when it also holds a figure of a
+  // concept with no beginning-balance row, which would show nowhere else.
+  const opened = new Set<string>()
+  for (const arcs of tree.childrenOf.values()) {
+    for (const arc of arcs) if (arc.binding === 'start') opened.add(arc.child)
+  }
+  if (periodOnColumns && opened.size > 0) {
+    const openingDates = new Set(periods.flatMap(openingKeys))
+    const unopened = new Set<string>()
+    for (const f of tableFacts) {
+      const period = model.periods[f.period]
+      if (period?.type !== 'instant' || opened.has(f.element)) continue
+      if (f.value !== null || f.textValue) unopened.add(period.end)
+    }
+    periods = periods.filter(
+      (p) => p.type !== 'instant' || !openingDates.has(p.end) || unopened.has(p.end)
     )
-    periods = periods.filter((p) => !(p.type === 'instant' && startKeys.has(p.end)))
   }
   const colCombos = memberCombos(tableFacts, colDimAxes, tree.indexOf, true)
 
@@ -958,8 +1006,17 @@ export function buildPivot(
     const key = period ? periodKey(period) : ''
     occupiedCols.add(`${key}#${coordinate(memberByAxis(f), colDimAxes)}`)
   }
+  // An opening balance shows in the column of the period it opens, so a member
+  // with nothing else in that period still has a column.
+  const openings = new Set<string>()
+  for (const f of tableFacts) {
+    const period = model.periods[f.period]
+    if (period?.type !== 'instant' || !opened.has(f.element)) continue
+    openings.add(`${period.end}#${coordinate(memberByAxis(f), colDimAxes)}`)
+  }
   const occupied = (period: PeriodInfo | null, sig: string): boolean =>
-    columnPeriodKeys(period).some((key) => occupiedCols.has(`${key}#${sig}`))
+    columnPeriodKeys(period).some((key) => occupiedCols.has(`${key}#${sig}`)) ||
+    openingKeys(period).some((key) => openings.has(`${key}#${sig}`))
 
   // A table that reports anything other than plain years — a 10-Q's three- and
   // six-month columns end on the same date — carries the span as a header level
@@ -1024,9 +1081,7 @@ export function buildPivot(
   // row reads the instant at the column duration's start — dated the day before
   // the start (the XBRL/SEC convention), with the exact start date as fallback.
   const periodKeysFor = (col: PivotColumn, binding: 'start' | 'end' | null): string[] => {
-    if (binding !== 'start') return columnPeriodKeys(col.period)
-    const start = col.period?.startDate
-    return start ? [isoDayBefore(start), start] : []
+    return binding === 'start' ? openingKeys(col.period) : columnPeriodKeys(col.period)
   }
 
   // Each column's signature, computed once rather than on every cell probe.

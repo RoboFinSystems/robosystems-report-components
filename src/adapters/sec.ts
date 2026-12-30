@@ -31,7 +31,7 @@
  *  5. Aggregations must `ORDER BY <alias>` (not `s.number`); `end` is reserved, so
  *     alias every `p.end_date AS end_date`.
  */
-import { humanize, stripRoleSuffix, qname as toQname } from '../constants'
+import { humanize, measureOf, stripRoleSuffix, qname as toQname, unitLabelOf } from '../constants'
 import { currencySymbolFor } from '../format'
 import type {
   CalcAssociation,
@@ -538,11 +538,11 @@ export async function fetchSecSection(
 
     const measure = unitByFid.get(fid) ?? null
     if (measure && !units[measure]) {
-      const compact = toQname(measure)
+      const compact = measureOf(measure)
       units[measure] = {
         id: measure,
         measure: compact,
-        label: compact.includes(':') ? (compact.split(':').pop() as string) : compact,
+        label: unitLabelOf(compact),
         symbol: currencySymbolFor(compact),
       }
     }
