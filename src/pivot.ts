@@ -299,20 +299,27 @@ function isStructuralScaffold(el: ElementInfo): boolean {
   return el.abstract && SCAFFOLD_LOCAL_RE.test(localName(el.qname))
 }
 
+/** Words a title can go without. */
+const TITLE_FILLER = new Set(['a', 'and', 'consolidated', 'in', 'of', 'the'])
+
+/** What a title says, whatever its order: its words, less filler and plurals. */
+function titleWords(text: string): Set<string> {
+  const words = stripRoleSuffix(text)
+    .toLowerCase()
+    .match(/[\p{L}\p{N}]+/gu)
+  return new Set((words ?? []).filter((w) => !TITLE_FILLER.has(w)).map((w) => w.replace(/s$/, '')))
+}
+
 /**
- * A heading row that says exactly what the section header above it already
- * says. Compared loosely — case and surrounding punctuation/whitespace differ
- * between a role definition's title and a concept's standard label — but only
- * on the whole string, so a genuine sub-heading is never swallowed.
+ * A heading row that says only what the section header above it already says:
+ * "Statement of Cash Flows" under "Cash Flow Statement". Compared on every
+ * word, so a genuine sub-heading ("Supplemental Cash Flow Information") is
+ * never swallowed.
  */
 function restatesTitle(label: string, title: string): boolean {
-  const normalize = (s: string) =>
-    s
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, ' ')
-      .trim()
-  const normalized = normalize(label)
-  return normalized.length > 0 && normalized === normalize(title)
+  const said = titleWords(label)
+  const named = titleWords(title)
+  return said.size > 0 && said.size === named.size && [...said].every((word) => named.has(word))
 }
 
 // ── Default configuration ───────────────────────────────────────────────────
@@ -1221,9 +1228,9 @@ export function buildPivot(
       // row and keep its children at the current depth so the tree stays flat.
       // A root abstract that only restates the section's own title is the same
       // kind of non-heading: it would print "Income Statement" immediately
-      // under the heading "Income Statement". rs-gaap gives the income
-      // statement such a root and the other three primaries none, so hiding it
-      // is also what makes the four read alike.
+      // under the heading "Income Statement". rs-gaap gives some statements
+      // such a root and the balance sheet none, so hiding it also helps
+      // the four read alike.
       const scaffold =
         isStructuralScaffold(el) || (depth === 0 && restatesTitle(arc.label ?? el.label, title))
       if (config.showAbstracts && !scaffold) {
