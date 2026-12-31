@@ -179,6 +179,37 @@ describe('InformationBlock.label', () => {
 })
 
 describe('a root abstract that restates the section title', () => {
+  const assoc = (id: string, from: string, to: string, order: number) => ({
+    '@id': `http://ex/${id}`,
+    '@type': `${RS}Association`,
+    [`${RS}associationType`]: 'presentation',
+    [`${XLINK}from`]: { '@id': `${RSGAAP}${from}` },
+    [`${XLINK}to`]: { '@id': `${RSGAAP}${to}` },
+    [`${LINK}order`]: order,
+  })
+  const heading = (name: string, label: string) => ({
+    '@id': `${RSGAAP}${name}`,
+    '@type': `${RS}Element`,
+    [`${RS}abstract`]: 'true',
+    [`${SKOS}prefLabel`]: label,
+  })
+  const line = (name: string, label: string) => [
+    {
+      '@id': `${RSGAAP}${name}`,
+      '@type': `${RS}Element`,
+      [`${SKOS}prefLabel`]: label,
+      [`${RS}itemType`]: 'monetary',
+    },
+    {
+      '@id': `http://ex/f-${name}`,
+      '@type': `${RS}Fact`,
+      [`${RS}element`]: { '@id': `${RSGAAP}${name}` },
+      [`${RS}factSet`]: { '@id': 'http://ex/fs1' },
+      [`${RS}period`]: { '@id': 'http://ex/p1' },
+      [`${RS}numericValue`]: 1000,
+    },
+  ]
+
   it('is not rendered as a heading row', async () => {
     // rs-gaap gives the income statement a root `IncomeStatementAbstract` and
     // the other three primaries none, so every RoboLedger report printed
@@ -239,6 +270,47 @@ describe('a root abstract that restates the section title', () => {
     expect(table.rows.map((r) => r.label ?? r.element.label)).toEqual(['Revenues'])
     // The heading is gone, so its child is not indented under nothing.
     expect(table.rows[0].depth).toBe(0)
+  })
+
+  it('is recognised in other words, and a second root beside it is kept', async () => {
+    const report = await parseJsonld({
+      '@graph': [
+        {
+          '@id': 'http://ex/ib1',
+          '@type': `${RS}InformationBlock`,
+          [`${RS}structure`]: { '@id': 'http://ex/st1' },
+          [`${RS}factSet`]: { '@id': 'http://ex/fs1' },
+          [`${RS}blockType`]: 'cash_flow_statement',
+        },
+        {
+          '@id': 'http://ex/st1',
+          '@type': `${RS}Structure`,
+          [`${RS}structureName`]: '0003 - Statement - Cash Flow Statement',
+          [`${RS}hasAssociation`]: [{ '@id': 'http://ex/pres1' }, { '@id': 'http://ex/pres2' }],
+        },
+        assoc('pres1', 'StatementOfCashFlowsAbstract', 'NetCash', 1),
+        assoc('pres2', 'SupplementalCashFlowInformationAbstract', 'InterestPaidNet', 2),
+        heading('StatementOfCashFlowsAbstract', 'Statement of Cash Flows [Abstract]'),
+        heading(
+          'SupplementalCashFlowInformationAbstract',
+          'Supplemental Cash Flow Information [Abstract]'
+        ),
+        ...line('NetCash', 'Net cash'),
+        ...line('InterestPaidNet', 'Interest paid'),
+        {
+          '@id': 'http://ex/p1',
+          '@type': `${RS}Period`,
+          'http://www.xbrl.org/2003/instance#endDate': '2026-08-31',
+        },
+      ],
+    })
+    const table = buildPivots(report)[0]
+    expect(table.title).toBe('Cash Flow Statement')
+    expect(table.rows.map((r) => [r.label ?? r.element.label, r.depth])).toEqual([
+      ['Net cash', 0],
+      ['Supplemental Cash Flow Information', 0],
+      ['Interest paid', 1],
+    ])
   })
 
   it('keeps a heading that says something the title does not', async () => {
